@@ -19,11 +19,19 @@ A V1 contempla:
 - filtro e paginação de passageiros;
 - filtro por status e paginação de viagens;
 - filtro e paginação de manutenções;
-- página com até 10 registros por vez;
+- exibição de até 10 registros por página;
 - retorno à primeira página quando um novo filtro é aplicado;
 - mensagens específicas quando o filtro não encontra registros.
 
-A paginação atual é aplicada no frontend sobre os dados retornados pela API. Ela melhora a usabilidade das telas e evita a renderização de listas completas, mas não substitui paginação no backend para volumes muito grandes.
+A paginação atual é aplicada no frontend sobre os dados retornados pela API. Ela melhora a usabilidade das telas e evita a renderização de listas completas, mas não substitui a paginação no backend para volumes muito grandes.
+
+### Filtros disponíveis
+
+- **Ônibus:** número, placa e modelo;
+- **Motoristas:** nome e CPF;
+- **Passageiros:** nome, CPF, e-mail e telefone;
+- **Viagens:** status;
+- **Manutenções:** serviço, status e ônibus.
 
 ---
 
@@ -38,9 +46,9 @@ O sistema permite:
 - excluir ônibus;
 - associar ônibus às viagens;
 - associar ônibus às manutenções;
-- verificar a disponibilidade do ônibus nos intervalos de operação planejados.
+- verificar a disponibilidade do ônibus para operações planejadas.
 
-A disponibilidade de um ônibus deve considerar as viagens e as manutenções ativas que utilizam o mesmo veículo.
+A disponibilidade de um ônibus considera as viagens e as manutenções ativas que utilizam o mesmo veículo, conforme as regras de validação implementadas no backend.
 
 ---
 
@@ -56,7 +64,7 @@ O sistema permite:
 - associar motoristas às viagens;
 - utilizar o motorista como recurso para verificar conflitos de horário entre viagens.
 
-Um motorista não deve ser alocado em duas viagens com intervalos de operação sobrepostos.
+Um motorista não deve ser alocado em duas viagens com intervalos operacionais sobrepostos.
 
 ---
 
@@ -115,8 +123,8 @@ O sistema permite:
 - impedir conflitos de horário para o mesmo ônibus;
 - impedir conflitos de horário para o mesmo motorista;
 - impedir a alocação de ônibus indisponíveis por manutenção ativa;
-- validar conflitos de horário com outras viagens e manutenções;
-- controlar o ciclo de vida da viagem entre `Agendada`, `Em andamento`, `Concluída` e `Cancelada`.
+- controlar o ciclo de vida da viagem entre `Agendada`, `Em andamento`, `Concluída` e `Cancelada`;
+- consultar o histórico de auditoria das operações da viagem.
 
 ### Duração planejada
 
@@ -124,7 +132,7 @@ A duração planejada representa o intervalo estimado de operação da viagem. E
 
 A duração planejada deve ser maior que zero e não pode ultrapassar 1.440 minutos.
 
-O intervalo da viagem é calculado a partir do horário previsto de saída e da duração planejada. As validações de conflito consideram o intervalo operacional da viagem.
+O intervalo da viagem é calculado a partir do horário previsto de saída e da duração planejada. As validações de conflito entre viagens consideram o intervalo operacional da viagem.
 
 ### Status das viagens
 
@@ -142,6 +150,45 @@ Uma viagem agendada pode iniciar no horário previsto de saída ou depois dele. 
 Para concluir uma viagem, é necessário informar a chegada real, uma quantidade positiva de passageiros e uma duração compatível com o tempo decorrido entre o início e a chegada.
 
 Viagens concluídas ou canceladas não podem ter seus dados alterados pelas operações de atualização de viagem.
+
+### Conflitos de recursos
+
+Antes de permitir a alocação de um ônibus ou motorista, o backend verifica se existem outras viagens com intervalos operacionais sobrepostos que utilizem o mesmo recurso.
+
+Essa validação evita que o mesmo ônibus ou motorista seja reservado para operações incompatíveis.
+
+### Disponibilidade por manutenção
+
+A alocação de um ônibus também considera a existência de manutenções com status `Agendada` ou `Em andamento`.
+
+Na validação atualmente implementada, a manutenção ativa bloqueia o ônibus na data correspondente ao serviço. Manutenções concluídas ou canceladas não mantêm esse bloqueio.
+
+Essa verificação por data não deve ser confundida com uma validação completa de sobreposição entre os intervalos de uma viagem e de uma manutenção.
+
+---
+
+## Auditoria de operações
+
+A V1 possui auditoria das operações importantes realizadas nas viagens.
+
+Para viagens, são registrados:
+
+- criação;
+- alteração de dados;
+- mudança de status;
+- cancelamento;
+- exclusão;
+- usuário responsável pela operação, quando identificado;
+- data e hora UTC da operação;
+- snapshot do registro;
+- campos que foram alterados, com valor anterior e novo valor quando aplicável;
+- justificativa, quando informada.
+
+As informações de auditoria são persistidas separadamente dos documentos operacionais, preservando o histórico mesmo quando o registro principal sofre alterações posteriores.
+
+O histórico de auditoria de viagens é disponibilizado por endpoint específico e seu acesso é restrito a administradores (`ADMIN`).
+
+A auditoria de manutenções não é considerada concluída nesta integração.
 
 ---
 
@@ -164,9 +211,13 @@ As informações de uma manutenção incluem:
 
 ### Duração planejada da manutenção
 
-A duração planejada define o intervalo durante o qual o ônibus ficará reservado para a manutenção. O intervalo é calculado com base na data do serviço, no horário previsto de início e na duração planejada.
+A duração planejada define o intervalo previsto durante o qual o ônibus ficará reservado para a manutenção.
 
-A duração deve ser positiva para que o intervalo possa ser utilizado na verificação de conflitos.
+O intervalo pode ser representado a partir da data do serviço, do horário previsto de início e da duração planejada.
+
+A duração deve ser positiva para representar um intervalo operacional válido.
+
+A existência desses dados não significa, por si só, que todas as validações de conflito entre manutenção e viagem considerem a sobreposição completa dos horários.
 
 ### Status das manutenções
 
@@ -179,7 +230,7 @@ Os status operacionais considerados nas verificações de disponibilidade são:
 
 Manutenções concluídas, canceladas ou excluídas logicamente não devem bloquear novos intervalos como se fossem manutenções ativas.
 
-As operações de criação, consulta, atualização e exclusão devem respeitar as permissões e as regras de negócio aplicáveis ao módulo. O sistema também permite registrar custos e consultar o histórico de auditoria das alterações de manutenção.
+As operações de criação, consulta, atualização e exclusão devem respeitar as permissões e as regras de negócio aplicáveis ao módulo. O sistema também permite registrar custos de manutenção.
 
 ---
 
@@ -199,20 +250,28 @@ O relatório apresenta:
 - custo total das manutenções no período;
 - custo total e quantidade de manutenções por ônibus.
 
-A consulta é disponibilizada pelo endpoint `GET /api/OperationalReports?startDate=YYYY-MM-DD&endDate=YYYY-MM-DD` e exige a role `ADMIN`.
+A consulta é disponibilizada pelo endpoint:
 
-O período é inclusivo: a data inicial e a data final fazem parte da consulta. As viagens são consideradas pela data/hora de saída e as manutenções pela data do serviço.
+`GET /api/OperationalReports?startDate=YYYY-MM-DD&endDate=YYYY-MM-DD`
+
+O endpoint exige a role `ADMIN`.
+
+O período é inclusivo: a data inicial e a data final fazem parte da consulta. As viagens são consideradas pela data e horário de saída e as manutenções pela data do serviço.
 
 ### Exportação dos relatórios
 
-Os relatórios podem ser exportados em formato CSV para uso externo. A exportação contempla:
+Os relatórios podem ser exportados em formato CSV para utilização externa.
+
+A exportação contempla:
 
 - resumo das viagens por status do período;
 - utilização dos ônibus;
 - viagens por motorista;
 - custos de manutenção por ônibus.
 
-Os arquivos são gerados no navegador com o período selecionado no nome do arquivo. O CSV utiliza BOM UTF-8 para preservar a acentuação em programas como o Excel e escapa vírgulas, aspas e quebras de linha.
+Os arquivos são gerados no navegador com o período selecionado no nome do arquivo.
+
+O CSV utiliza BOM UTF-8 para preservar a acentuação em programas como o Excel e realiza o tratamento de vírgulas, aspas e quebras de linha.
 
 Os botões de exportação ficam desabilitados quando a seção correspondente não possui dados. A exportação não cria dados adicionais no banco de dados.
 
@@ -328,17 +387,15 @@ A V1 contempla os módulos e recursos implementados de:
 - gerenciamento de rotas;
 - gerenciamento de passageiros;
 - gerenciamento de viagens;
-- regras de conflito entre viagens;
-- integração entre manutenção e disponibilidade de ônibus;
 - ciclo de vida e transições de status das viagens;
+- duração planejada e dados reais das viagens;
 - detalhes de viagem;
 - relações entre passageiros e viagens;
-- duração planejada e dados reais das viagens;
-- controle de conflitos de recursos entre viagens;
+- detecção de conflitos de ônibus e motoristas entre viagens;
+- integração entre manutenção e disponibilidade de ônibus;
 - gerenciamento de manutenções;
 - duração planejada das manutenções;
-- validação de conflitos de horário entre viagens;
-- validação de conflitos de horário entre viagens e manutenções;
+- auditoria das operações importantes de viagens;
 - relatórios operacionais;
 - exportação dos relatórios operacionais em CSV;
 - controle de permissões;
@@ -347,6 +404,8 @@ A V1 contempla os módulos e recursos implementados de:
 - filtros e paginação das listas operacionais.
 
 A documentação funcional não substitui a execução de testes. A conclusão técnica de cada funcionalidade deve ser confirmada pelos testes unitários, de integração e pela validação dos fluxos relevantes da aplicação.
+
+O foco da V1 é oferecer um fluxo operacional completo, com regras de negócio e rastreabilidade das operações importantes, evitando ampliar o escopo com módulos que não sejam necessários para o objetivo principal do sistema.
 
 ---
 
@@ -358,5 +417,6 @@ Os recursos abaixo são possibilidades de evolução futura e não devem ser con
 - autenticação multifator (MFA/2FA);
 - reCAPTCHA;
 - adoção de cookies como mecanismo de autenticação e sessão, caso essa arquitetura seja escolhida;
+- paginação server-side para volumes muito grandes;
 - novas extensões de segurança e autenticação;
 - novas extensões dos módulos operacionais conforme a necessidade do produto.

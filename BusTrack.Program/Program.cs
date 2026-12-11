@@ -145,6 +145,7 @@ public partial class Program
         builder.Services.AddScoped<IRouteRepositoryDB, RouteRepositoryDB>();
         builder.Services.AddScoped<IRouteServiceAPI, RouteServiceAPI>();
         builder.Services.AddScoped<ITripRepositoryDB, TripRepositoryDB>();
+        builder.Services.AddScoped<ITripAuditRepositoryDB, TripAuditRepositoryDB>();
         builder.Services.AddScoped<ITripServiceAPI, TripServiceAPI>();
         builder.Services.AddScoped<ITripPassengerRepositoryDB, TripPassengerRepositoryDB>();
         builder.Services.AddScoped<ITripsPassengerServiceAPI, TripsPassengerServiceAPI>();
