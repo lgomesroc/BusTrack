@@ -3,6 +3,9 @@ using BusTrack.BusTrack.API.DTOAPI;
 using BusTrack.BusTrack.API.InterfacesAPI.IServicesAPI;
 using BusTrack.BusTrack.DB.Classes;
 using BusTrack.BusTrack.DB.InterfacesDB.IRepositoriesDB;
+using Microsoft.AspNetCore.Http;
+using MongoDB.Bson;
+using System.Security.Claims;
 
 namespace BusTrack.BusTrack.API.ServicesAPI
 {
@@ -21,6 +24,8 @@ namespace BusTrack.BusTrack.API.ServicesAPI
         private readonly IPassengerRepositoryDB _passengerRepository;
         private readonly IMapper _mapper;
         private readonly IMaintenanceRepositoryDB? _maintenanceRepository;
+        private readonly ITripAuditRepositoryDB? _auditRepository;
+        private readonly IHttpContextAccessor? _httpContextAccessor;
 
         public TripServiceAPI(
             ITripRepositoryDB tripRepository,
@@ -30,7 +35,9 @@ namespace BusTrack.BusTrack.API.ServicesAPI
             IRouteRepositoryDB routeRepository,
             IPassengerRepositoryDB passengerRepository,
             IMapper mapper,
-            IMaintenanceRepositoryDB? maintenanceRepository = null)
+            IMaintenanceRepositoryDB? maintenanceRepository = null,
+            ITripAuditRepositoryDB? auditRepository = null,
+            IHttpContextAccessor? httpContextAccessor = null)
         {
             _tripRepository = tripRepository;
             _tripPassengerRepository = tripPassengerRepository;
@@ -40,6 +47,8 @@ namespace BusTrack.BusTrack.API.ServicesAPI
             _passengerRepository = passengerRepository;
             _mapper = mapper;
             _maintenanceRepository = maintenanceRepository;
+            _auditRepository = auditRepository;
+            _httpContextAccessor = httpContextAccessor;
         }
 
         public async Task<IEnumerable<TripDTOAPI>> GetAllTripsAsync()
@@ -134,6 +143,13 @@ namespace BusTrack.BusTrack.API.ServicesAPI
 
             SynchronizePlannedDuration(createdTrip);
 
+            await RecordAuditAsync(
+                createdTrip,
+                "Created",
+                "Criação da viagem",
+                null,
+                createdTrip);
+
             return _mapper.Map<TripDTOAPI>(createdTrip);
         }
 
@@ -149,6 +165,7 @@ namespace BusTrack.BusTrack.API.ServicesAPI
             if (existingTrip == null)
                 return null;
 
+            var before = existingTrip.ToBsonDocument();
             SynchronizePlannedDuration(existingTrip);
 
             var currentStatus = NormalizeStatus(existingTrip.Status);
@@ -292,6 +309,15 @@ namespace BusTrack.BusTrack.API.ServicesAPI
 
             SynchronizePlannedDuration(updatedTrip);
 
+            await RecordAuditAsync(
+                updatedTrip,
+                "Updated",
+                requestedStatus == Cancelled
+                    ? "Cancelamento da viagem"
+                    : "Alteração da viagem",
+                before,
+                updatedTrip);
+
             return _mapper.Map<TripDTOAPI>(updatedTrip);
         }
 
@@ -300,7 +326,115 @@ namespace BusTrack.BusTrack.API.ServicesAPI
             if (string.IsNullOrWhiteSpace(id))
                 return false;
 
-            return await _tripRepository.DeleteTripAsync(id);
+            var existing = await _tripRepository.GetTripByIdAsync(id);
+            var deleted = await _tripRepository.DeleteTripAsync(id);
+
+            if (deleted && existing != null)
+            {
+                var snapshot = existing.ToBsonDocument();
+                await RecordAuditAsync(
+                    existing,
+                    "Deleted",
+                    "Exclusão da viagem",
+                    snapshot,
+                    existing);
+            }
+
+            return deleted;
+        }
+
+        public async Task<IEnumerable<TripAuditDB>> GetAuditAsync(string? id)
+        {
+            if (string.IsNullOrWhiteSpace(id) || _auditRepository == null)
+                return [];
+
+            return await _auditRepository.GetByTripIdAsync(id);
+        }
+
+        private async Task RecordAuditAsync(
+            TripDB trip,
+            string action,
+            string? reason,
+            BsonDocument? before,
+            TripDB after)
+        {
+            // A aplicação registra o repositório no container de DI.
+            // A verificação mantém compatibilidade com testes que instanciam
+            // o serviço diretamente sem dependências de infraestrutura.
+            if (_auditRepository == null)
+                return;
+
+            var afterDocument = after.ToBsonDocument();
+            var audit = new TripAuditDB
+            {
+                TripId = trip.Id!,
+                Action = action,
+                OccurredAtUtc = DateTime.UtcNow,
+                PerformedBy = GetCurrentActor(),
+                Reason = reason,
+                Snapshot = afterDocument,
+                Changes = BuildChanges(before, afterDocument)
+            };
+
+            await _auditRepository.CreateAsync(audit);
+        }
+
+        private static List<TripAuditChangeDB> BuildChanges(
+            BsonDocument? before,
+            BsonDocument after)
+        {
+            var changes = new List<TripAuditChangeDB>();
+
+            if (before == null)
+            {
+                foreach (var field in after.Elements)
+                {
+                    changes.Add(new TripAuditChangeDB
+                    {
+                        Field = field.Name,
+                        OldValue = null,
+                        NewValue = field.Value.ToJson()
+                    });
+                }
+
+                return changes;
+            }
+
+            var names = before.Names
+                .Union(after.Names, StringComparer.Ordinal)
+                .Distinct(StringComparer.Ordinal);
+
+            foreach (var name in names)
+            {
+                var hasOld = before.TryGetValue(name, out var oldValue);
+                var hasNew = after.TryGetValue(name, out var newValue);
+                var oldText = hasOld ? oldValue.ToJson() : null;
+                var newText = hasNew ? newValue.ToJson() : null;
+
+                if (string.Equals(oldText, newText, StringComparison.Ordinal))
+                    continue;
+
+                changes.Add(new TripAuditChangeDB
+                {
+                    Field = name,
+                    OldValue = oldText,
+                    NewValue = newText
+                });
+            }
+
+            return changes;
+        }
+
+        private string GetCurrentActor()
+        {
+            var user = _httpContextAccessor?.HttpContext?.User;
+            var actor =
+                user?.FindFirst(ClaimTypes.NameIdentifier)?.Value ??
+                user?.FindFirst("sub")?.Value ??
+                user?.FindFirst(ClaimTypes.Email)?.Value ??
+                user?.Identity?.Name;
+
+            return string.IsNullOrWhiteSpace(actor) ? "system" : actor;
         }
 
         private async Task EnsureNoMaintenanceConflictAsync(
