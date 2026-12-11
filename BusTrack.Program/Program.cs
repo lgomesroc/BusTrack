@@ -1,4 +1,3 @@
-
 using System.Reflection;
 using System.Text;
 using BusTrack.BusTrack.API.InterfacesAPI.IServicesAPI;
@@ -41,6 +40,24 @@ public partial class Program
         var connectionString = builder.Configuration.GetConnectionString("BusTrackDBConnection");
         var databaseName = builder.Configuration.GetConnectionString("DatabaseName") ?? builder.Configuration["ConnectionStrings:DatabaseName"];
         builder.Services.AddSingleton<IMongoDatabase>(serviceProvider => serviceProvider.GetRequiredService<IMongoClient>().GetDatabase(databaseName));
+
+        BusTrack.BusTrack.Program.ExtensionsProgram
+            .ServiceExtensionProgram
+            .AddCustomServices(builder.Services);
+
+        var connectionString =
+            builder.Configuration.GetConnectionString("BusTrackDBConnection");
+
+        var databaseName =
+            builder.Configuration.GetConnectionString("DatabaseName")
+            ?? builder.Configuration["ConnectionStrings:DatabaseName"];
+
+        builder.Services.AddSingleton<IMongoDatabase>(serviceProvider =>
+        {
+            var client = serviceProvider.GetRequiredService<IMongoClient>();
+            return client.GetDatabase(databaseName);
+        });
+
         builder.Services.AddHttpContextAccessor();
 
         builder.Services.AddScoped<IUserRepositoryDB, UserRepositoryDB>();
@@ -58,6 +75,8 @@ public partial class Program
         builder.Services.AddScoped<ITripServiceAPI, TripServiceAPI>();
         builder.Services.AddScoped<ITripPassengerRepositoryDB, TripPassengerRepositoryDB>();
         builder.Services.AddScoped<ITripsPassengerServiceAPI, TripsPassengerServiceAPI>();
+        builder.Services.AddScoped<IOperationalReportServiceAPI, OperationalReportServiceAPI>();
+
         builder.Services.AddScoped<IMaintenanceRepositoryDB, MaintenanceRepositoryDB>();
         builder.Services.AddScoped<IMaintenanceAuditRepositoryDB, MaintenanceAuditRepositoryDB>();
         builder.Services.AddScoped<IMaintenanceServiceAPI, MaintenanceServiceAPI>();
@@ -67,6 +86,31 @@ public partial class Program
         if (app.Environment.IsDevelopment())
         {
             app.UseWhen(context => context.Request.Path.StartsWithSegments("/swagger/v1/swagger.json"), swaggerApp => swaggerApp.Use(async (context, next) => { if (context.User.Identity?.IsAuthenticated != true) { context.Response.StatusCode = StatusCodes.Status401Unauthorized; return; } if (!context.User.IsInRole("ADMIN")) { context.Response.StatusCode = StatusCodes.Status403Forbidden; return; } await next(); }));
+            app.UseWhen(
+                context => context.Request.Path.StartsWithSegments(
+                    "/swagger/v1/swagger.json"),
+                swaggerApp =>
+                {
+                    swaggerApp.Use(async (context, next) =>
+                    {
+                        if (context.User.Identity?.IsAuthenticated != true)
+                        {
+                            context.Response.StatusCode =
+                                StatusCodes.Status401Unauthorized;
+                            return;
+                        }
+
+                        if (!context.User.IsInRole("ADMIN"))
+                        {
+                            context.Response.StatusCode =
+                                StatusCodes.Status403Forbidden;
+                            return;
+                        }
+
+                        await next();
+                    });
+                });
+
             app.UseSwagger();
             app.UseSwaggerUI();
             app.UseDeveloperExceptionPage();
