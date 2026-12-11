@@ -12,15 +12,20 @@ import {
   Route,
   TripService
 } from '../../services/trip.service';
+
 import { RouteService } from '../../services/route.service';
 import { DriverService } from '../../services/driver.service';
+import { OperationalListState } from '../../services/operational-list-state';
 
 @Component({
   selector: 'app-trips',
   templateUrl: './trips.component.html',
   styleUrls: ['./trips.component.css']
 })
-export class TripsComponent implements OnInit {
+export class TripsComponent
+  extends OperationalListState<Trip>
+  implements OnInit {
+
   trips: Trip[] = [];
   buses: Bus[] = [];
   drivers: Driver[] = [];
@@ -46,7 +51,9 @@ export class TripsComponent implements OnInit {
     private routeService: RouteService,
     private driverService: DriverService,
     public sessionService: SessionService
-  ) {}
+  ) {
+    super();
+  }
 
   ngOnInit(): void {
     this.carregarDados();
@@ -67,12 +74,20 @@ export class TripsComponent implements OnInit {
         this.buses = result.buses;
         this.drivers = result.drivers;
         this.routes = result.routes;
+
+        this.currentPage = Math.min(
+          this.currentPage,
+          this.getTotalPages(this.trips, ['status'])
+        );
+
         this.isLoading = false;
       },
       error: error => {
         console.error('Erro ao carregar dados das viagens:', error);
+
         this.errorMessage =
           'Não foi possível carregar os dados das viagens. Verifique se a API está em execução.';
+
         this.isLoading = false;
       }
     });
@@ -82,9 +97,15 @@ export class TripsComponent implements OnInit {
     this.tripService.getTrips().subscribe({
       next: trips => {
         this.trips = trips;
+
+        this.currentPage = Math.min(
+          this.currentPage,
+          this.getTotalPages(this.trips, ['status'])
+        );
       },
       error: error => {
         console.error('Erro ao carregar viagens:', error);
+
         this.errorMessage = 'Não foi possível carregar as viagens.';
       }
     });
@@ -98,9 +119,13 @@ export class TripsComponent implements OnInit {
   }
 
   iniciarEdicao(trip: Trip): void {
-    if (trip.status === 'Concluída' || trip.status === 'Cancelada') {
+    if (
+      trip.status === 'Concluída' ||
+      trip.status === 'Cancelada'
+    ) {
       this.errorMessage =
         'Viagens concluídas ou canceladas não podem ser alteradas.';
+
       return;
     }
 
@@ -112,13 +137,19 @@ export class TripsComponent implements OnInit {
       busId: trip.bus?.id ?? '',
       driverId: trip.driver?.id ?? '',
       routeId: trip.route?.id ?? '',
-      departureTime: this.converterParaDatetimeLocal(trip.departureTime),
-      plannedDurationMinutes: trip.plannedDurationMinutes || 60,
-      arrivalTime: this.converterParaDatetimeLocal(trip.arrivalTime ?? ''),
+      departureTime: this.converterParaDatetimeLocal(
+        trip.departureTime
+      ),
+      plannedDurationMinutes: trip.plannedDurationMinutes ?? 60,
+      arrivalTime: this.converterParaDatetimeLocal(
+        trip.arrivalTime ?? ''
+      ),
       duration: trip.duration,
       limitPassengers: trip.limitPassengers,
       status: trip.status || 'Agendada',
-      passengers: (trip.passengers ?? []).map(passenger => passenger.id)
+      passengers: (trip.passengers ?? []).map(
+        passenger => passenger.id
+      )
     };
   }
 
@@ -130,15 +161,8 @@ export class TripsComponent implements OnInit {
   }
 
   aoAlterarStatus(): void {
-    if (this.tripForm.status === 'Cancelada') {
-      this.tripForm.arrivalTime = '';
-      this.tripForm.duration = 0;
-      this.tripForm.limitPassengers = 0;
-      this.tripForm.passengers = [];
-      return;
-    }
-
     if (
+      this.tripForm.status === 'Cancelada' ||
       this.tripForm.status === 'Agendada' ||
       this.tripForm.status === 'Em andamento'
     ) {
@@ -162,24 +186,34 @@ export class TripsComponent implements OnInit {
       busId: this.tripForm.busId,
       driverId: this.tripForm.driverId,
       routeId: this.tripForm.routeId,
-      departureTime: this.converterParaIso(this.tripForm.departureTime),
+
+      departureTime: this.converterParaIso(
+        this.tripForm.departureTime
+      ),
+
       plannedDurationMinutes: Number(
         this.tripForm.plannedDurationMinutes
       ),
+
       startedAt: this.editingTrip?.startedAt ?? null,
+
       arrivalTime:
         this.tripForm.status === 'Concluída'
           ? this.converterParaIso(this.tripForm.arrivalTime)
           : null,
+
       duration:
         this.tripForm.status === 'Concluída'
           ? Number(this.tripForm.duration)
           : 0,
+
       limitPassengers:
         this.tripForm.status === 'Concluída'
           ? Number(this.tripForm.limitPassengers)
           : 0,
+
       status: this.tripForm.status,
+
       passengers:
         this.tripForm.status === 'Concluída'
           ? this.tripForm.passengers
@@ -198,18 +232,24 @@ export class TripsComponent implements OnInit {
       },
       error: error => {
         console.error('Erro ao salvar viagem:', error);
+
         this.errorMessage =
           error?.error?.message ||
           'Não foi possível salvar a viagem. Verifique os dados informados.';
+
         this.isLoading = false;
       }
     });
   }
 
   excluirViagem(trip: Trip): void {
-    if (trip.status === 'Concluída' || trip.status === 'Cancelada') {
+    if (
+      trip.status === 'Concluída' ||
+      trip.status === 'Cancelada'
+    ) {
       this.errorMessage =
         'Viagens concluídas ou canceladas não podem ser excluídas por esta tela.';
+
       return;
     }
 
@@ -218,15 +258,26 @@ export class TripsComponent implements OnInit {
     }
 
     this.isLoading = true;
+    this.errorMessage = '';
 
     this.tripService.deleteTrip(trip.id).subscribe({
       next: () => {
-        this.trips = this.trips.filter(item => item.id !== trip.id);
+        this.trips = this.trips.filter(
+          item => item.id !== trip.id
+        );
+
+        this.currentPage = Math.min(
+          this.currentPage,
+          this.getTotalPages(this.trips, ['status'])
+        );
+
         this.isLoading = false;
       },
       error: error => {
         console.error('Erro ao excluir viagem:', error);
+
         this.errorMessage = 'Não foi possível excluir a viagem.';
+
         this.isLoading = false;
       }
     });
@@ -263,7 +314,10 @@ export class TripsComponent implements OnInit {
   }
 
   podeAlterarStatus(trip: Trip): boolean {
-    return trip.status === 'Agendada' || trip.status === 'Em andamento';
+    return (
+      trip.status === 'Agendada' ||
+      trip.status === 'Em andamento'
+    );
   }
 
   private criarFormularioVazio() {
@@ -297,6 +351,7 @@ export class TripsComponent implements OnInit {
     ) {
       this.errorMessage =
         'Informe ônibus, motorista, rota, saída e duração planejada entre 1 e 1440 minutos.';
+
       return false;
     }
 
@@ -306,6 +361,7 @@ export class TripsComponent implements OnInit {
     ) {
       this.errorMessage =
         'A saída deve ser agendada para um horário futuro.';
+
       return false;
     }
 
@@ -323,6 +379,7 @@ export class TripsComponent implements OnInit {
       if (!allowed.includes(next)) {
         this.errorMessage =
           `Não é permitida a transição de ${current} para ${next}.`;
+
         return false;
       }
 
@@ -332,6 +389,7 @@ export class TripsComponent implements OnInit {
       ) {
         this.errorMessage =
           'A viagem só pode entrar em andamento no horário previsto de saída ou depois dele.';
+
         return false;
       }
     }
@@ -346,6 +404,7 @@ export class TripsComponent implements OnInit {
       ) {
         this.errorMessage =
           'Para concluir, informe a chegada real, a duração em minutos e a quantidade de passageiros transportados.';
+
         return false;
       }
 
@@ -355,9 +414,13 @@ export class TripsComponent implements OnInit {
 
       const arrivalAt = new Date(this.tripForm.arrivalTime);
 
-      if (arrivalAt <= startedAt || arrivalAt > new Date()) {
+      if (
+        arrivalAt <= startedAt ||
+        arrivalAt > new Date()
+      ) {
         this.errorMessage =
           'A chegada real deve ser posterior ao início da viagem e não pode estar no futuro.';
+
         return false;
       }
 
@@ -368,6 +431,7 @@ export class TripsComponent implements OnInit {
       if (Number(this.tripForm.duration) !== minutes) {
         this.errorMessage =
           `A duração deve corresponder ao tempo real transcorrido: ${minutes} minuto(s).`;
+
         return false;
       }
     }
@@ -376,7 +440,9 @@ export class TripsComponent implements OnInit {
   }
 
   private converterParaIso(value: string): string {
-    return value ? new Date(value).toISOString() : '';
+    return value
+      ? new Date(value).toISOString()
+      : '';
   }
 
   private converterParaDatetimeLocal(value: string): string {
@@ -385,6 +451,7 @@ export class TripsComponent implements OnInit {
     }
 
     const date = new Date(value);
+
     const localDate = new Date(
       date.getTime() - date.getTimezoneOffset() * 60000
     );

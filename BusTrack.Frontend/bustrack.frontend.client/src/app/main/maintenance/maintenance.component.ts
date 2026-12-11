@@ -1,4 +1,3 @@
-
 import { Component, OnInit } from '@angular/core';
 import { Router } from '@angular/router';
 import { SessionService } from '../../services/session.service';
@@ -9,13 +8,17 @@ import {
   MaintenanceService,
   MaintenanceStatus
 } from '../../services/maintenance.service';
+import { OperationalListState } from '../../services/operational-list-state';
 
 @Component({
   selector: 'app-maintenance',
   templateUrl: './maintenance.component.html',
   styleUrls: ['./maintenance.component.css']
 })
-export class MaintenanceComponent implements OnInit {
+export class MaintenanceComponent
+  extends OperationalListState<Maintenance>
+  implements OnInit {
+
   maintenances: Maintenance[] = [];
   buses: Bus[] = [];
   form: MaintenancePayload = this.emptyForm();
@@ -31,7 +34,9 @@ export class MaintenanceComponent implements OnInit {
     private maintenanceService: MaintenanceService,
     private busService: BusService,
     public sessionService: SessionService
-  ) {}
+  ) {
+    super();
+  }
 
   ngOnInit(): void {
     this.loadBuses();
@@ -56,6 +61,15 @@ export class MaintenanceComponent implements OnInit {
     this.maintenanceService.getAll().subscribe({
       next: items => {
         this.maintenances = items ?? [];
+
+        this.currentPage = Math.min(
+          this.currentPage,
+          this.getTotalPages(
+            this.maintenances,
+            ['serviceType', 'status', 'busNumber']
+          )
+        );
+
         this.isLoading = false;
       },
       error: error => {
@@ -124,7 +138,9 @@ export class MaintenanceComponent implements OnInit {
     }
   }
 
-  private getDateInputValue(value: string | null | undefined): string {
+  private getDateInputValue(
+    value: string | null | undefined
+  ): string {
     if (!value) {
       return '';
     }
@@ -157,6 +173,19 @@ export class MaintenanceComponent implements OnInit {
     return year && month && day
       ? `${year}-${month}-${day}`
       : '';
+  }
+
+  private getTimeInputValue(
+    value: string | null | undefined
+  ): string {
+    if (!value) {
+      return '';
+    }
+
+    const timePart = value.split('T')[1];
+    const match = timePart?.match(/^(\d{2}:\d{2})/);
+
+    return match?.[1] ?? value.slice(0, 5);
   }
 
   cancelEdit(): void {
@@ -269,11 +298,15 @@ export class MaintenanceComponent implements OnInit {
       description,
       cost,
 
-      // IMPORTANTE: não substituir por new Date(serviceDateInput).
-      // Esta conversão preserva a correção do dia selecionado.
+      // Preserva o dia selecionado no calendário.
       serviceDate: serviceDate.toISOString(),
+
+      // Envia o horário de início junto à data do serviço.
       serviceStartTime: `${serviceDateInput}T${this.form.serviceStartTime}:00`,
-      plannedDurationMinutes: Number(this.form.plannedDurationMinutes)
+
+      plannedDurationMinutes: Number(
+        this.form.plannedDurationMinutes
+      )
     };
 
     this.isLoading = true;
@@ -289,17 +322,30 @@ export class MaintenanceComponent implements OnInit {
             item.id === saved.id ? saved : item
           );
         } else {
-          this.maintenances = [saved, ...this.maintenances];
+          this.maintenances = [
+            saved,
+            ...this.maintenances
+          ];
         }
+
+        this.currentPage = Math.min(
+          this.currentPage,
+          this.getTotalPages(
+            this.maintenances,
+            ['serviceType', 'status', 'busNumber']
+          )
+        );
 
         this.isLoading = false;
         this.cancelEdit();
       },
       error: error => {
         console.error('Erro ao salvar manutenção:', error);
+
         this.errorMessage =
           error?.error?.message ??
           'Não foi possível salvar a manutenção. Confira os dados e se o ônibus existe.';
+
         this.isLoading = false;
       }
     });
@@ -350,13 +396,24 @@ export class MaintenanceComponent implements OnInit {
         this.maintenances = this.maintenances.filter(
           current => current.id !== item.id
         );
+
+        this.currentPage = Math.min(
+          this.currentPage,
+          this.getTotalPages(
+            this.maintenances,
+            ['serviceType', 'status', 'busNumber']
+          )
+        );
+
         this.isLoading = false;
       },
       error: error => {
         console.error('Erro ao excluir manutenção:', error);
+
         this.errorMessage =
           error?.error?.message ??
           'Não foi possível excluir a manutenção.';
+
         this.isLoading = false;
       }
     });
@@ -379,13 +436,6 @@ export class MaintenanceComponent implements OnInit {
     const day = parts.find(part => part.type === 'day')?.value;
 
     return `${year}-${month}-${day}`;
-  }
-
-  private getTimeInputValue(value: string | null | undefined): string {
-    if (!value) return '';
-    const timePart = value.split('T')[1];
-    const match = timePart?.match(/^(\d{2}:\d{2})/);
-    return match?.[1] ?? value.slice(0, 5);
   }
 
   private emptyForm(): MaintenancePayload {

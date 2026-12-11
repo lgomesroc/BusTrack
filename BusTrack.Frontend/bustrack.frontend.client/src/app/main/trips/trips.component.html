@@ -6,7 +6,10 @@
     </div>
 
     <div class="header-actions">
-      <button type="button" class="secondary-button" (click)="voltarAoDashboard()">
+      <button
+        type="button"
+        class="secondary-button"
+        (click)="voltarAoDashboard()">
         Voltar ao dashboard
       </button>
 
@@ -15,8 +18,7 @@
         type="button"
         class="primary-button"
         (click)="iniciarCriacao()"
-        [disabled]="isLoading"
-      >
+        [disabled]="isLoading">
         Nova viagem
       </button>
     </div>
@@ -27,24 +29,33 @@
   </div>
 
   <section
-    *ngIf="isCreating || (sessionService.isAdmin() && editingTrip)"
     class="trip-form"
-  >
+    *ngIf="isCreating || (sessionService.isAdmin() && editingTrip)">
+
     <div class="form-header">
-      <h2>{{ editingTrip ? 'Editar viagem' : 'Cadastrar viagem' }}</h2>
-      <p>
-        {{ editingTrip
-          ? 'Atualize o status conforme a operação da viagem.'
-          : 'Toda viagem nova começa com o status Agendada.' }}
-      </p>
+      <div>
+        <h2>{{ editingTrip ? 'Editar viagem' : 'Cadastrar viagem' }}</h2>
+        <p>
+          {{ editingTrip
+            ? 'Atualize o status conforme a operação da viagem.'
+            : 'Toda viagem nova começa com o status Agendada.' }}
+        </p>
+      </div>
     </div>
 
     <form (ngSubmit)="salvarViagem()">
       <div class="form-grid">
         <div class="form-group">
           <label for="busId">Ônibus *</label>
-          <select id="busId" name="busId" [(ngModel)]="tripForm.busId" required>
+
+          <select
+            id="busId"
+            name="busId"
+            [(ngModel)]="tripForm.busId"
+            [disabled]="!!editingTrip"
+            required>
             <option value="">Selecione um ônibus</option>
+
             <option *ngFor="let bus of buses" [value]="bus.id">
               {{ bus.number ? 'Nº ' + bus.number + ' - ' : '' }}
               {{ bus.licensePlate }} - {{ bus.model }}
@@ -54,8 +65,15 @@
 
         <div class="form-group">
           <label for="driverId">Motorista *</label>
-          <select id="driverId" name="driverId" [(ngModel)]="tripForm.driverId" required>
+
+          <select
+            id="driverId"
+            name="driverId"
+            [(ngModel)]="tripForm.driverId"
+            [disabled]="!!editingTrip"
+            required>
             <option value="">Selecione um motorista</option>
+
             <option *ngFor="let driver of drivers" [value]="driver.id">
               {{ driver.name }}
             </option>
@@ -64,8 +82,15 @@
 
         <div class="form-group">
           <label for="routeId">Rota *</label>
-          <select id="routeId" name="routeId" [(ngModel)]="tripForm.routeId" required>
+
+          <select
+            id="routeId"
+            name="routeId"
+            [(ngModel)]="tripForm.routeId"
+            [disabled]="!!editingTrip"
+            required>
             <option value="">Selecione uma rota</option>
+
             <option *ngFor="let route of routes" [value]="route.id">
               {{ route.name }} - {{ route.origin }} → {{ route.destination }}
             </option>
@@ -74,18 +99,21 @@
 
         <div class="form-group">
           <label for="departureTime">Data e hora da saída *</label>
+
           <input
             id="departureTime"
             name="departureTime"
             type="datetime-local"
             [(ngModel)]="tripForm.departureTime"
             [disabled]="!!editingTrip"
-            required
-          />
+            required />
         </div>
 
         <div class="form-group">
-          <label for="plannedDurationMinutes">Duração planejada (minutos) *</label>
+          <label for="plannedDurationMinutes">
+            Duração planejada (minutos) *
+          </label>
+
           <input
             id="plannedDurationMinutes"
             name="plannedDurationMinutes"
@@ -95,26 +123,34 @@
             step="1"
             [(ngModel)]="tripForm.plannedDurationMinutes"
             [disabled]="!!editingTrip"
-            required
-          />
+            required />
+
           <small>Informe um valor entre 1 e 1440 minutos.</small>
         </div>
 
         <div class="form-group">
           <label for="status">Status *</label>
+
           <select
             id="status"
             name="status"
             [(ngModel)]="tripForm.status"
             (ngModelChange)="aoAlterarStatus()"
-            [disabled]="!editingTrip || editingTrip.status === 'Concluída' || editingTrip.status === 'Cancelada'"
-            required
-          >
+            [disabled]="
+              !editingTrip ||
+              editingTrip.status === 'Concluída' ||
+              editingTrip.status === 'Cancelada'
+            "
+            required>
+
             <option
               *ngFor="let status of statuses"
               [value]="status"
-              [disabled]="editingTrip && editingTrip.status === 'Em andamento' && status === 'Agendada'"
-            >
+              [disabled]="
+                editingTrip &&
+                editingTrip.status === 'Em andamento' &&
+                status === 'Agendada'
+              ">
               {{ status }}
             </option>
           </select>
@@ -122,30 +158,32 @@
 
         <div class="form-group" *ngIf="editingTrip?.startedAt">
           <label for="startedAt">Início real</label>
+
           <input
             id="startedAt"
             name="startedAt"
             type="text"
             [value]="editingTrip?.startedAt | date:'dd/MM/yyyy HH:mm'"
-            disabled
-          />
+            disabled />
+
           <small>O início real é controlado pelo sistema.</small>
         </div>
 
         <ng-container *ngIf="tripForm.status === 'Concluída'">
           <div class="form-group">
             <label for="arrivalTime">Chegada real *</label>
+
             <input
               id="arrivalTime"
               name="arrivalTime"
               type="datetime-local"
               [(ngModel)]="tripForm.arrivalTime"
-              required
-            />
+              required />
           </div>
 
           <div class="form-group">
             <label for="duration">Duração real (minutos) *</label>
+
             <input
               id="duration"
               name="duration"
@@ -153,12 +191,12 @@
               min="1"
               step="1"
               [(ngModel)]="tripForm.duration"
-              required
-            />
+              required />
           </div>
 
           <div class="form-group">
             <label for="limitPassengers">Passageiros transportados *</label>
+
             <input
               id="limitPassengers"
               name="limitPassengers"
@@ -166,29 +204,49 @@
               min="1"
               step="1"
               [(ngModel)]="tripForm.limitPassengers"
-              required
-            />
+              required />
           </div>
         </ng-container>
       </div>
 
       <div class="form-help">
-        <p><strong>Agendada:</strong> viagem planejada para um horário futuro.</p>
-        <p><strong>Em andamento:</strong> a viagem já começou.</p>
-        <p><strong>Concluída:</strong> exige os dados reais de chegada e duração.</p>
-        <p><strong>Cancelada:</strong> encerra a viagem sem registrar conclusão.</p>
+        <p *ngIf="tripForm.status === 'Agendada'">
+          <strong>Agendada:</strong>
+          a saída precisa estar no futuro. A duração planejada é usada para
+          verificar a disponibilidade do ônibus e do motorista, incluindo
+          conflitos com manutenções.
+        </p>
+
+        <p *ngIf="tripForm.status === 'Em andamento'">
+          <strong>Em andamento:</strong>
+          o início real será registrado pelo sistema quando a viagem passar
+          para esse status.
+        </p>
+
+        <p *ngIf="tripForm.status === 'Concluída'">
+          <strong>Concluída:</strong>
+          exige os dados reais de chegada, duração e passageiros.
+        </p>
+
+        <p *ngIf="tripForm.status === 'Cancelada'">
+          <strong>Cancelada:</strong>
+          encerra a viagem sem registrar uma conclusão.
+        </p>
       </div>
 
       <div class="form-actions">
-        <button type="submit" class="primary-button" [disabled]="isLoading">
+        <button
+          type="submit"
+          class="primary-button"
+          [disabled]="isLoading">
           {{ isLoading ? 'Salvando...' : 'Salvar viagem' }}
         </button>
+
         <button
           type="button"
           class="secondary-button"
           (click)="cancelarEdicao()"
-          [disabled]="isLoading"
-        >
+          [disabled]="isLoading">
           Cancelar
         </button>
       </div>
@@ -197,29 +255,70 @@
 
   <section class="trips-list">
     <div class="section-header">
-      <h2>Viagens cadastradas</h2>
-      <p *ngIf="!isLoading">
-        {{ trips.length }} {{ trips.length === 1 ? 'viagem encontrada' : 'viagens encontradas' }}
-      </p>
-      <p *ngIf="isLoading">Carregando viagens...</p>
+      <div>
+        <h2>Viagens cadastradas</h2>
+
+        <p *ngIf="!isLoading">
+          {{ trips.length }}
+          {{ trips.length === 1 ? 'viagem encontrada' : 'viagens encontradas' }}
+        </p>
+
+        <p *ngIf="isLoading">Carregando viagens...</p>
+      </div>
     </div>
 
-    <div *ngIf="!isLoading && trips.length === 0" class="empty-state">
-      <h3>Nenhuma viagem cadastrada</h3>
-      <p>Ainda não existem viagens cadastradas. Clique em "Nova viagem" para adicionar a primeira.</p>
-      <button type="button" class="primary-button" (click)="iniciarCriacao()">
+    <div class="list-tools" *ngIf="trips.length > 0">
+      <label for="trip-filter">Filtrar viagens</label>
+
+      <select
+        id="trip-filter"
+        [value]="filter"
+        (change)="setFilter($any($event.target).value)">
+
+        <option value="">Todos os status</option>
+
+        <option *ngFor="let status of statuses" [value]="status">
+          {{ status }}
+        </option>
+      </select>
+    </div>
+
+    <div
+      class="empty-state"
+      *ngIf="!isLoading && getFiltered(trips, ['status']).length === 0">
+
+      <h3>
+        {{ trips.length === 0
+          ? 'Nenhuma viagem cadastrada'
+          : 'Nenhuma viagem encontrada' }}
+      </h3>
+
+      <p>
+        {{ trips.length === 0
+          ? 'Ainda não existem viagens cadastradas.'
+          : 'Tente alterar o filtro.' }}
+      </p>
+
+      <button
+        *ngIf="trips.length === 0"
+        type="button"
+        class="primary-button"
+        (click)="iniciarCriacao()">
         Criar primeira viagem
       </button>
     </div>
 
-    <div *ngIf="!isLoading && trips.length > 0" class="table-wrapper">
+    <div
+      class="table-wrapper"
+      *ngIf="!isLoading && getFiltered(trips, ['status']).length > 0">
+
       <table>
         <thead>
           <tr>
             <th>Ônibus</th>
             <th>Motorista</th>
             <th>Rota</th>
-            <th>Saída</th>
+            <th>Saída prevista</th>
             <th>Duração planejada</th>
             <th>Chegada real</th>
             <th>Duração real</th>
@@ -228,50 +327,102 @@
             <th>Ações</th>
           </tr>
         </thead>
+
         <tbody>
-          <tr *ngFor="let trip of trips">
+          <tr *ngFor="let trip of getVisible(trips, ['status'])">
             <td>
-              <strong>{{ identificarOnibus(trip) }}</strong>
+              <strong>{{ trip.bus?.number || '—' }}</strong>
+
+              <span class="table-secondary-text">
+                {{ trip.bus?.licensePlate || '—' }}
+              </span>
             </td>
-            <td>{{ identificarMotorista(trip) }}</td>
-            <td>{{ identificarRota(trip) }}</td>
-            <td>{{ trip.departureTime | date:'dd/MM/yyyy HH:mm' }}</td>
+
+            <td>{{ trip.driver?.name || '—' }}</td>
+
+            <td>
+              <strong>{{ trip.route?.name || '—' }}</strong>
+
+              <span class="table-secondary-text">
+                {{ trip.route?.origin || '—' }} →
+                {{ trip.route?.destination || '—' }}
+              </span>
+            </td>
+
+            <td>
+              {{ trip.departureTime | date:'dd/MM/yyyy HH:mm' }}
+            </td>
+
             <td>{{ trip.plannedDurationMinutes }} min</td>
-            <td>{{ trip.arrivalTime ? (trip.arrivalTime | date:'dd/MM/yyyy HH:mm') : '—' }}</td>
+
+            <td>
+              {{ trip.arrivalTime
+                ? (trip.arrivalTime | date:'dd/MM/yyyy HH:mm')
+                : '—' }}
+            </td>
+
             <td>{{ trip.duration }} min</td>
+
             <td>{{ trip.status || 'Agendada' }}</td>
+
             <td>{{ trip.limitPassengers }}</td>
+
             <td class="actions-cell">
               <button
                 type="button"
                 class="details-button"
                 [routerLink]="['/trips', trip.id]"
-                [disabled]="isLoading"
-              >
+                [disabled]="isLoading">
                 Detalhes
               </button>
+
               <button
                 *ngIf="sessionService.isAdmin() && podeAlterarStatus(trip)"
                 type="button"
                 class="edit-button"
                 (click)="iniciarEdicao(trip)"
-                [disabled]="isLoading"
-              >
+                [disabled]="isLoading">
                 Editar
               </button>
+
               <button
                 *ngIf="sessionService.isAdmin() && podeAlterarStatus(trip)"
                 type="button"
                 class="delete-button"
                 (click)="excluirViagem(trip)"
-                [disabled]="isLoading"
-              >
+                [disabled]="isLoading">
                 Excluir
               </button>
             </td>
           </tr>
         </tbody>
       </table>
+    </div>
+
+    <div
+      class="pagination"
+      *ngIf="getTotalPages(trips, ['status']) > 1">
+
+      <button
+        type="button"
+        class="secondary-button"
+        (click)="previous()"
+        [disabled]="currentPage === 1">
+        Anterior
+      </button>
+
+      <span>
+        Página {{ currentPage }} de
+        {{ getTotalPages(trips, ['status']) }}
+      </span>
+
+      <button
+        type="button"
+        class="secondary-button"
+        (click)="next(trips, ['status'])"
+        [disabled]="currentPage === getTotalPages(trips, ['status'])">
+        Próxima
+      </button>
     </div>
   </section>
 </div>

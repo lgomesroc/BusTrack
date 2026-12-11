@@ -3,6 +3,13 @@ using BusTrack.BusTrack.API.DTOAPI;
 using BusTrack.BusTrack.API.InterfacesAPI.IServicesAPI;
 using BusTrack.BusTrack.DB.Classes;
 using BusTrack.BusTrack.DB.InterfacesDB.IRepositoriesDB;
+using Microsoft.AspNetCore.Http;
+using MongoDB.Bson;
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Security.Claims;
+using System.Threading.Tasks;
 
 namespace BusTrack.BusTrack.API.ServicesAPI
 {
@@ -21,6 +28,8 @@ namespace BusTrack.BusTrack.API.ServicesAPI
         private readonly IPassengerRepositoryDB _passengerRepository;
         private readonly IMapper _mapper;
         private readonly IMaintenanceRepositoryDB? _maintenanceRepository;
+        private readonly ITripAuditRepositoryDB? _auditRepository;
+        private readonly IHttpContextAccessor? _httpContextAccessor;
 
         public TripServiceAPI(
             ITripRepositoryDB tripRepository,
@@ -30,7 +39,9 @@ namespace BusTrack.BusTrack.API.ServicesAPI
             IRouteRepositoryDB routeRepository,
             IPassengerRepositoryDB passengerRepository,
             IMapper mapper,
-            IMaintenanceRepositoryDB? maintenanceRepository = null)
+            IMaintenanceRepositoryDB? maintenanceRepository = null,
+            ITripAuditRepositoryDB? auditRepository = null,
+            IHttpContextAccessor? httpContextAccessor = null)
         {
             _tripRepository = tripRepository;
             _tripPassengerRepository = tripPassengerRepository;
@@ -40,11 +51,17 @@ namespace BusTrack.BusTrack.API.ServicesAPI
             _passengerRepository = passengerRepository;
             _mapper = mapper;
             _maintenanceRepository = maintenanceRepository;
+            _auditRepository = auditRepository;
+            _httpContextAccessor = httpContextAccessor;
         }
 
         public async Task<IEnumerable<TripDTOAPI>> GetAllTripsAsync()
         {
             var trips = await _tripRepository.GetAllTripsAsync();
+
+            foreach (var trip in trips)
+                SynchronizePlannedDuration(trip);
+
             return _mapper.Map<IEnumerable<TripDTOAPI>>(trips);
         }
 
@@ -55,9 +72,12 @@ namespace BusTrack.BusTrack.API.ServicesAPI
 
             var trip = await _tripRepository.GetTripByIdAsync(id);
 
-            return trip == null
-                ? null
-                : _mapper.Map<TripDTOAPI>(trip);
+            if (trip == null)
+                return null;
+
+            SynchronizePlannedDuration(trip);
+
+            return _mapper.Map<TripDTOAPI>(trip);
         }
 
         public async Task<IEnumerable<TripDetailsDTOAPI>> GetAllTripDetailsAsync()
@@ -66,7 +86,10 @@ namespace BusTrack.BusTrack.API.ServicesAPI
             var result = new List<TripDetailsDTOAPI>();
 
             foreach (var trip in trips)
+            {
+                SynchronizePlannedDuration(trip);
                 result.Add(await BuildTripDetailsAsync(trip));
+            }
 
             return result;
         }
@@ -78,9 +101,12 @@ namespace BusTrack.BusTrack.API.ServicesAPI
 
             var trip = await _tripRepository.GetTripByIdAsync(id);
 
-            return trip == null
-                ? null
-                : await BuildTripDetailsAsync(trip);
+            if (trip == null)
+                return null;
+
+            SynchronizePlannedDuration(trip);
+
+            return await BuildTripDetailsAsync(trip);
         }
 
         public async Task<TripDTOAPI> CreateTripAsync(TripDTOAPI trip)
@@ -117,6 +143,15 @@ namespace BusTrack.BusTrack.API.ServicesAPI
 
             var createdTrip = await _tripRepository.AddTripAsync(tripDB);
 
+            SynchronizePlannedDuration(createdTrip);
+
+            await RecordAuditAsync(
+                createdTrip,
+                "Created",
+                "Criação da viagem",
+                null,
+                createdTrip);
+
             return _mapper.Map<TripDTOAPI>(createdTrip);
         }
 
@@ -133,6 +168,10 @@ namespace BusTrack.BusTrack.API.ServicesAPI
 
             if (existingTrip == null)
                 return null;
+
+            var before = CreateAuditSnapshot(existingTrip);
+
+            SynchronizePlannedDuration(existingTrip);
 
             var currentStatus = NormalizeStatus(existingTrip.Status);
             var requestedStatus = NormalizeStatus(trip.Status);
@@ -273,12 +312,14 @@ namespace BusTrack.BusTrack.API.ServicesAPI
                 }
 
                 existingTrip.Status = Completed;
-                existingTrip.StartedAt = startedAt;
+                existingTrip.StartedAt = actualStart;
                 existingTrip.ArrivalTime = arrivalTime;
                 existingTrip.Duration = calculatedDuration;
                 existingTrip.LimitPassengers = trip.LimitPassengers;
                 existingTrip.Passengers = trip.Passengers ?? new List<string>();
             }
+
+            SynchronizePlannedDuration(existingTrip);
 
             existingTrip.Id = id;
 
@@ -286,9 +327,21 @@ namespace BusTrack.BusTrack.API.ServicesAPI
                 id,
                 existingTrip);
 
-            return updatedTrip == null
-                ? null
-                : _mapper.Map<TripDTOAPI>(updatedTrip);
+            if (updatedTrip == null)
+                return null;
+
+            SynchronizePlannedDuration(updatedTrip);
+
+            await RecordAuditAsync(
+                updatedTrip,
+                "Updated",
+                requestedStatus == Cancelled
+                    ? "Cancelamento da viagem"
+                    : "Alteração da viagem",
+                before,
+                updatedTrip);
+
+            return _mapper.Map<TripDTOAPI>(updatedTrip);
         }
 
         public async Task<bool> DeleteTripAsync(string? id)
@@ -296,7 +349,144 @@ namespace BusTrack.BusTrack.API.ServicesAPI
             if (string.IsNullOrWhiteSpace(id))
                 return false;
 
-            return await _tripRepository.DeleteTripAsync(id);
+            var existing = await _tripRepository.GetTripByIdAsync(id);
+            var deleted = await _tripRepository.DeleteTripAsync(id);
+
+            if (deleted && existing != null)
+            {
+                var snapshot = CreateAuditSnapshot(existing);
+
+                await RecordAuditAsync(
+                    existing,
+                    "Deleted",
+                    "Exclusão da viagem",
+                    snapshot,
+                    existing);
+            }
+
+            return deleted;
+        }
+
+        public async Task<IEnumerable<TripAuditDB>> GetAuditAsync(string? id)
+        {
+            if (string.IsNullOrWhiteSpace(id) || _auditRepository == null)
+                return [];
+
+            return await _auditRepository.GetByTripIdAsync(id);
+        }
+
+        private async Task RecordAuditAsync(
+            TripDB trip,
+            string action,
+            string? reason,
+            BsonDocument? before,
+            TripDB after)
+        {
+            if (_auditRepository == null)
+                return;
+
+            var afterDocument = CreateAuditSnapshot(after);
+
+            var audit = new TripAuditDB
+            {
+                TripId = trip.Id!,
+                Action = action,
+                OccurredAtUtc = DateTime.UtcNow,
+                PerformedBy = GetCurrentActor(),
+                Reason = reason,
+                Snapshot = afterDocument,
+                Changes = BuildChanges(before, afterDocument)
+            };
+
+            await _auditRepository.CreateAsync(audit);
+        }
+
+        private static BsonDocument CreateAuditSnapshot(TripDB trip)
+        {
+            var passengers = new BsonArray();
+
+            if (trip.Passengers != null)
+            {
+                foreach (var passengerId in trip.Passengers)
+                    passengers.Add(passengerId);
+            }
+
+            return new BsonDocument
+            {
+                { "_id", trip.Id is null ? BsonNull.Value : new BsonString(trip.Id) },
+                { "UserId", trip.UserId is null ? BsonNull.Value : new BsonString(trip.UserId) },
+                { "BusId", trip.BusId is null ? BsonNull.Value : new BsonString(trip.BusId) },
+                { "DriverId", trip.DriverId is null ? BsonNull.Value : new BsonString(trip.DriverId) },
+                { "RouteId", trip.RouteId is null ? BsonNull.Value : new BsonString(trip.RouteId) },
+                { "DepartureTime", new BsonDateTime(trip.DepartureTime) },
+                { "StartedAt", trip.StartedAt.HasValue ? new BsonDateTime(trip.StartedAt.Value) : BsonNull.Value },
+                { "ArrivalTime", trip.ArrivalTime.HasValue ? new BsonDateTime(trip.ArrivalTime.Value) : BsonNull.Value },
+                { "Duration", new BsonInt32(trip.Duration) },
+                { "PlannedDurationMinutes", new BsonInt32(trip.PlannedDurationMinutes) },
+                { "LimitPassengers", new BsonInt32(trip.LimitPassengers) },
+                { "Status", new BsonString(trip.Status ?? string.Empty) },
+                { "Passengers", passengers }
+            };
+        }
+
+        private static List<TripAuditChangeDB> BuildChanges(
+            BsonDocument? before,
+            BsonDocument after)
+        {
+            var changes = new List<TripAuditChangeDB>();
+
+            if (before == null)
+            {
+                foreach (var field in after.Elements)
+                {
+                    changes.Add(new TripAuditChangeDB
+                    {
+                        Field = field.Name,
+                        OldValue = null,
+                        NewValue = field.Value.ToJson()
+                    });
+                }
+
+                return changes;
+            }
+
+            var names = before.Names
+                .Union(after.Names, StringComparer.Ordinal)
+                .Distinct(StringComparer.Ordinal);
+
+            foreach (var name in names)
+            {
+                var hasOld = before.TryGetValue(name, out var oldValue);
+                var hasNew = after.TryGetValue(name, out var newValue);
+
+                var oldText = hasOld ? oldValue.ToJson() : null;
+                var newText = hasNew ? newValue.ToJson() : null;
+
+                if (string.Equals(oldText, newText, StringComparison.Ordinal))
+                    continue;
+
+                changes.Add(new TripAuditChangeDB
+                {
+                    Field = name,
+                    OldValue = oldText,
+                    NewValue = newText
+                });
+            }
+
+            return changes;
+        }
+
+        private string GetCurrentActor()
+        {
+            var user = _httpContextAccessor?.HttpContext?.User;
+
+            var actor =
+                user?.FindFirst(ClaimTypes.NameIdentifier)?.Value ??
+                user?.FindFirst("sub")?.Value ??
+                user?.FindFirst(ClaimTypes.Email)?.Value ??
+                user?.Identity?.Name;
+
+            return string.IsNullOrWhiteSpace(actor) ? "system" : actor;
         }
 
         private async Task EnsureResourceAvailabilityAsync(
@@ -339,18 +529,19 @@ namespace BusTrack.BusTrack.API.ServicesAPI
                     continue;
                 }
 
-                if (existing.PlannedDurationMinutes <= 0)
+                var existingDuration = GetPlannedDuration(existing);
+
+                if (existingDuration <= 0)
                     continue;
 
                 var existingStart = ToUtc(existing.DepartureTime);
-                var existingEnd = existingStart.AddMinutes(
-                    existing.PlannedDurationMinutes);
+                var existingEnd = existingStart.AddMinutes(existingDuration);
 
                 if (!IntervalsOverlap(
-                        tripStart,
-                        tripEnd,
-                        existingStart,
-                        existingEnd))
+                    tripStart,
+                    tripEnd,
+                    existingStart,
+                    existingEnd))
                 {
                     continue;
                 }
@@ -439,6 +630,29 @@ namespace BusTrack.BusTrack.API.ServicesAPI
             }
         }
 
+        private static int GetPlannedDuration(TripDB trip)
+        {
+            return trip.PlannedDurationMinutes > 0
+                ? trip.PlannedDurationMinutes
+                : 60;
+        }
+
+        private static void SynchronizePlannedDuration(TripDB trip)
+        {
+            if (trip.PlannedDurationMinutes <= 0)
+                trip.PlannedDurationMinutes = 60;
+        }
+
+        private static void ValidatePlannedDuration(int plannedDurationMinutes)
+        {
+            if (plannedDurationMinutes <= 0 ||
+                plannedDurationMinutes > 1440)
+            {
+                throw new ArgumentException(
+                    "A duração planejada da viagem deve estar entre 1 e 1440 minutos.");
+            }
+        }
+
         private static DateTime GetMaintenanceStartUtc(
             DateTime serviceDate,
             DateTime serviceStartTime)
@@ -483,17 +697,6 @@ namespace BusTrack.BusTrack.API.ServicesAPI
                    secondStart < firstEnd;
         }
 
-        private static void ValidatePlannedDuration(
-            int plannedDurationMinutes)
-        {
-            if (plannedDurationMinutes <= 0 ||
-                plannedDurationMinutes > 1440)
-            {
-                throw new ArgumentException(
-                    "A duração planejada da viagem deve estar entre 1 e 1440 minutos.");
-            }
-        }
-
         private static string NormalizeStatus(string? status)
         {
             if (string.IsNullOrWhiteSpace(status))
@@ -525,12 +728,14 @@ namespace BusTrack.BusTrack.API.ServicesAPI
         private async Task<TripDetailsDTOAPI> BuildTripDetailsAsync(
             TripDB trip)
         {
+            var plannedDuration = GetPlannedDuration(trip);
+
             var details = new TripDetailsDTOAPI
             {
                 Id = trip.Id,
                 UserId = trip.UserId,
                 DepartureTime = trip.DepartureTime,
-                PlannedDurationMinutes = trip.PlannedDurationMinutes,
+                PlannedDurationMinutes = plannedDuration,
                 StartedAt = trip.StartedAt,
                 ArrivalTime = trip.ArrivalTime,
                 Duration = trip.Duration,
