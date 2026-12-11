@@ -1,4 +1,4 @@
-﻿using MongoDB.Bson;
+using MongoDB.Bson;
 using MongoDB.Bson.Serialization.Attributes;
 
 namespace BusTrack.BusTrack.DB.Classes
@@ -22,6 +22,23 @@ namespace BusTrack.BusTrack.DB.Classes
         public string? RouteId { get; set; }
 
         public DateTime DepartureTime { get; set; }
+
+        public int PlannedDurationMinutes { get; set; } = 60;
+
+        // Compatibilidade de leitura com documentos antigos que usam PlannedDuration.
+        [BsonElement("PlannedDuration")]
+        [BsonIgnoreIfNull]
+        public int? LegacyPlannedDuration
+        {
+            get => null;
+            set
+            {
+                if (value.HasValue)
+                {
+                    PlannedDurationMinutes = value.Value;
+                }
+            }
+        }
 
         public DateTime? StartedAt { get; set; }
 

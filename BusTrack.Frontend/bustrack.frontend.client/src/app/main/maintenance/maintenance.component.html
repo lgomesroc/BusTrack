@@ -41,20 +41,28 @@
           ? 'Visualizar manutenção'
           : (editing ? 'Editar manutenção' : 'Registrar manutenção') }}
       </h2>
-      <p *ngIf="!isReadOnly">Campos marcados com * são obrigatórios.</p>
-      <p *ngIf="isReadOnly">Manutenções concluídas ou canceladas são imutáveis.</p>
+
+      <p *ngIf="!isReadOnly">
+        Campos marcados com * são obrigatórios.
+      </p>
+
+      <p *ngIf="isReadOnly">
+        Manutenções concluídas ou canceladas são imutáveis.
+      </p>
     </div>
 
     <div class="form-grid">
       <div class="form-group">
         <label for="maintenance-bus">Ônibus *</label>
+
         <select
           id="maintenance-bus"
           name="busId"
           [(ngModel)]="form.busId"
-          [disabled]="isReadOnly"
+          [disabled]="isReadOnly || form.status === 'Concluída' || form.status === 'Cancelada'"
           required>
           <option value="">Selecione um ônibus</option>
+
           <option *ngFor="let bus of buses" [value]="bus.id">
             {{ bus.number || bus.licensePlate || bus.id }} —
             {{ bus.model || 'Modelo não informado' }}
@@ -64,11 +72,12 @@
 
       <div class="form-group">
         <label for="maintenance-type">Tipo de serviço *</label>
+
         <input
           id="maintenance-type"
           name="serviceType"
           [(ngModel)]="form.serviceType"
-          [disabled]="isReadOnly"
+          [disabled]="isReadOnly || form.status === 'Concluída' || form.status === 'Cancelada'"
           maxlength="80"
           required
           placeholder="Ex.: troca de óleo">
@@ -76,6 +85,7 @@
 
       <div class="form-group">
         <label for="maintenance-date">Data da manutenção *</label>
+
         <input
           id="maintenance-date"
           name="serviceDate"
@@ -90,7 +100,33 @@
       </div>
 
       <div class="form-group">
+        <label for="maintenance-start-time">Horário de início *</label>
+        <input
+          id="maintenance-start-time"
+          name="serviceStartTime"
+          type="time"
+          [(ngModel)]="form.serviceStartTime"
+          [disabled]="isReadOnly"
+          required>
+      </div>
+
+      <div class="form-group">
+        <label for="maintenance-duration">Duração planejada (minutos) *</label>
+        <input
+          id="maintenance-duration"
+          name="plannedDurationMinutes"
+          type="number"
+          min="1"
+          max="1440"
+          step="1"
+          [(ngModel)]="form.plannedDurationMinutes"
+          [disabled]="isReadOnly"
+          required>
+      </div>
+
+      <div class="form-group">
         <label for="maintenance-cost">Custo (R$)</label>
+
         <input
           id="maintenance-cost"
           name="cost"
@@ -98,16 +134,17 @@
           min="0"
           step="0.01"
           [(ngModel)]="form.cost"
-          [disabled]="isReadOnly">
+          [disabled]="isReadOnly || form.status === 'Concluída' || form.status === 'Cancelada'">
       </div>
 
       <div class="form-group">
         <label for="maintenance-status">Status *</label>
+
         <select
           id="maintenance-status"
           name="status"
           [(ngModel)]="form.status"
-          [disabled]="isReadOnly"
+          [disabled]="isReadOnly || form.status === 'Concluída' || form.status === 'Cancelada'"
           required>
           <option *ngFor="let status of statuses" [value]="status">
             {{ status }}
@@ -117,16 +154,16 @@
 
       <div class="form-group full-width">
         <label for="maintenance-description">Descrição *</label>
+
         <textarea
           id="maintenance-description"
           name="description"
           [(ngModel)]="form.description"
-          [disabled]="isReadOnly"
+          [disabled]="isReadOnly || form.status === 'Concluída' || form.status === 'Cancelada'"
           maxlength="1000"
           rows="3"
           required
-          placeholder="Detalhes do serviço, peças e observações">
-        </textarea>
+          placeholder="Detalhes do serviço, peças e observações"></textarea>
       </div>
     </div>
 
@@ -171,18 +208,47 @@
       </button>
     </div>
 
+    <div
+      class="list-tools"
+      *ngIf="maintenances.length > 0">
+
+      <label for="maintenance-filter">
+        Filtrar manutenções
+      </label>
+
+      <input
+        id="maintenance-filter"
+        type="search"
+        [value]="filter"
+        (input)="setFilter($any($event.target).value)"
+        placeholder="Serviço, status ou ônibus">
+    </div>
+
     <div class="loading-state" *ngIf="isLoading">
       Carregando...
     </div>
 
     <div
       class="empty-state"
-      *ngIf="!isLoading && maintenances.length === 0">
-      <h3>Nenhuma manutenção registrada</h3>
-      <p>Use “Nova manutenção” para adicionar o primeiro serviço.</p>
+      *ngIf="!isLoading && getFiltered(maintenances, ['serviceType', 'status', 'busNumber']).length === 0">
+
+      <h3>
+        {{ maintenances.length === 0
+          ? 'Nenhuma manutenção registrada'
+          : 'Nenhuma manutenção encontrada' }}
+      </h3>
+
+      <p>
+        {{ maintenances.length === 0
+          ? 'Use “Nova manutenção” para adicionar o primeiro serviço.'
+          : 'Tente alterar o filtro informado.' }}
+      </p>
     </div>
 
-    <div class="table-wrapper" *ngIf="maintenances.length > 0">
+    <div
+      class="table-wrapper"
+      *ngIf="getFiltered(maintenances, ['serviceType', 'status', 'busNumber']).length > 0">
+
       <table>
         <thead>
           <tr>
@@ -196,7 +262,9 @@
         </thead>
 
         <tbody>
-          <tr *ngFor="let item of maintenances">
+          <tr
+            *ngFor="let item of getVisible(maintenances, ['serviceType', 'status', 'busNumber'])">
+
             <td data-label="Ônibus">
               {{ item.busNumber || item.busId }}
             </td>
@@ -248,6 +316,32 @@
           </tr>
         </tbody>
       </table>
+    </div>
+
+    <div
+      class="pagination"
+      *ngIf="getTotalPages(maintenances, ['serviceType', 'status', 'busNumber']) > 1">
+
+      <button
+        type="button"
+        class="secondary-button"
+        (click)="previous()"
+        [disabled]="currentPage === 1">
+        Anterior
+      </button>
+
+      <span>
+        Página {{ currentPage }} de
+        {{ getTotalPages(maintenances, ['serviceType', 'status', 'busNumber']) }}
+      </span>
+
+      <button
+        type="button"
+        class="secondary-button"
+        (click)="next(maintenances, ['serviceType', 'status', 'busNumber'])"
+        [disabled]="currentPage === getTotalPages(maintenances, ['serviceType', 'status', 'busNumber'])">
+        Próxima
+      </button>
     </div>
   </section>
 </main>
