@@ -165,7 +165,7 @@ namespace BusTrack.BusTrack.API.ServicesAPI
             if (existingTrip == null)
                 return null;
 
-            var before = existingTrip.ToBsonDocument();
+            var before = CreateTripSnapshot(existingTrip);
             SynchronizePlannedDuration(existingTrip);
 
             var currentStatus = NormalizeStatus(existingTrip.Status);
@@ -331,7 +331,7 @@ namespace BusTrack.BusTrack.API.ServicesAPI
 
             if (deleted && existing != null)
             {
-                var snapshot = existing.ToBsonDocument();
+                var snapshot = CreateTripSnapshot(existing);
                 await RecordAuditAsync(
                     existing,
                     "Deleted",
@@ -364,7 +364,7 @@ namespace BusTrack.BusTrack.API.ServicesAPI
             if (_auditRepository == null)
                 return;
 
-            var afterDocument = after.ToBsonDocument();
+            var afterDocument = CreateTripSnapshot(after);
             var audit = new TripAuditDB
             {
                 TripId = trip.Id!,
@@ -377,6 +377,36 @@ namespace BusTrack.BusTrack.API.ServicesAPI
             };
 
             await _auditRepository.CreateAsync(audit);
+        }
+
+        private static BsonDocument CreateTripSnapshot(TripDB trip)
+        {
+            // Os IDs são preservados como texto no snapshot. O modelo TripDB
+            // os converte para ObjectId na persistência, mas dados legados e
+            // fixtures podem conter identificadores fora do formato hexadecimal.
+            return new BsonDocument
+            {
+                ["Id"] = ToSnapshotValue(trip.Id),
+                ["UserId"] = ToSnapshotValue(trip.UserId),
+                ["BusId"] = ToSnapshotValue(trip.BusId),
+                ["DriverId"] = ToSnapshotValue(trip.DriverId),
+                ["RouteId"] = ToSnapshotValue(trip.RouteId),
+                ["DepartureTime"] = ToSnapshotValue(trip.DepartureTime),
+                ["StartedAt"] = ToSnapshotValue(trip.StartedAt),
+                ["ArrivalTime"] = ToSnapshotValue(trip.ArrivalTime),
+                ["Duration"] = ToSnapshotValue(trip.Duration),
+                ["PlannedDuration"] = ToSnapshotValue(trip.PlannedDuration),
+                ["LimitPassengers"] = ToSnapshotValue(trip.LimitPassengers),
+                ["Status"] = ToSnapshotValue(trip.Status),
+                ["Passengers"] = new BsonArray(
+                    (trip.Passengers ?? new List<string>())
+                        .Select(passenger => (BsonValue)new BsonString(passenger)))
+            };
+        }
+
+        private static BsonValue ToSnapshotValue(object? value)
+        {
+            return value == null ? BsonNull.Value : BsonValue.Create(value);
         }
 
         private static List<TripAuditChangeDB> BuildChanges(
