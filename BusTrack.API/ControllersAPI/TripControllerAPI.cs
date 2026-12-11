@@ -25,6 +25,11 @@ namespace BusTrack.BusTrack.API.ControllersAPI
         [HttpGet]
         public async Task<IActionResult> GetAll() => Ok(await _tripService.GetAllTripDetailsAsync());
 
+        [Authorize(Roles = "ADMIN")]
+        [HttpGet("{id}/audit")]
+        public async Task<IActionResult> GetAudit(string id)
+            => Ok(await _tripService.GetAuditAsync(id));
+
         [Authorize]
         [HttpGet("mine")]
         public async Task<IActionResult> GetMine()
