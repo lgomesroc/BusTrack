@@ -19,8 +19,6 @@ namespace BusTrack.BusTrack.API.DTOAPI
 
         public int PlannedDurationMinutes { get; set; } = 60;
 
-        public int PlannedDuration { get; set; } = 60;
-
         public DateTime? StartedAt { get; set; }
 
         public DateTime? ArrivalTime { get; set; }
