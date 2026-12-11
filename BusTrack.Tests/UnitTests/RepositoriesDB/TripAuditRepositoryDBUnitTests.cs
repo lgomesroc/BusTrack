@@ -1,6 +1,4 @@
 using BusTrack.BusTrack.DB.Classes;
-using BusTrack.BusTrack.DB.RepositoriesDB;
-using MongoDB.Driver;
 
 namespace BusTrack.Tests.UnitTests.RepositoriesDB
 {

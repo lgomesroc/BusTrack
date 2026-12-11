@@ -16,16 +16,26 @@ namespace BusTrack.BusTrack.DB.RepositoriesDB
 
         public async Task<TripAuditDB> CreateAsync(TripAuditDB audit)
         {
+            ArgumentNullException.ThrowIfNull(audit);
+
             if (!ObjectId.TryParse(audit.TripId, out _))
-                throw new ArgumentException("O identificador da viagem é inválido.", nameof(audit));
+            {
+                throw new ArgumentException(
+                    "O identificador da viagem é inválido.",
+                    nameof(audit));
+            }
 
             await _collection.InsertOneAsync(audit);
+
             return audit;
         }
 
         public async Task<IEnumerable<TripAuditDB>> GetByTripIdAsync(string tripId)
         {
-            if (!ObjectId.TryParse(tripId, out _)) return [];
+            if (!ObjectId.TryParse(tripId, out _))
+            {
+                return [];
+            }
 
             return await _collection
                 .Find(audit => audit.TripId == tripId)
