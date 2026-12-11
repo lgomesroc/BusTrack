@@ -165,7 +165,7 @@ namespace BusTrack.BusTrack.API.ServicesAPI
             if (existingTrip == null)
                 return null;
 
-            var before = existingTrip.ToBsonDocument();
+            var before = CreateAuditSnapshot(existingTrip);
             SynchronizePlannedDuration(existingTrip);
 
             var currentStatus = NormalizeStatus(existingTrip.Status);
@@ -331,7 +331,7 @@ namespace BusTrack.BusTrack.API.ServicesAPI
 
             if (deleted && existing != null)
             {
-                var snapshot = existing.ToBsonDocument();
+                var snapshot = CreateAuditSnapshot(existing);
                 await RecordAuditAsync(
                     existing,
                     "Deleted",
@@ -364,7 +364,7 @@ namespace BusTrack.BusTrack.API.ServicesAPI
             if (_auditRepository == null)
                 return;
 
-            var afterDocument = after.ToBsonDocument();
+            var afterDocument = CreateAuditSnapshot(after);
             var audit = new TripAuditDB
             {
                 TripId = trip.Id!,
@@ -377,6 +377,34 @@ namespace BusTrack.BusTrack.API.ServicesAPI
             };
 
             await _auditRepository.CreateAsync(audit);
+        }
+
+        private static BsonDocument CreateAuditSnapshot(TripDB trip)
+        {
+            var passengers = new BsonArray();
+
+            if (trip.Passengers != null)
+            {
+                foreach (var passengerId in trip.Passengers)
+                    passengers.Add(passengerId);
+            }
+
+            return new BsonDocument
+            {
+                { "_id", trip.Id is null ? BsonNull.Value : new BsonString(trip.Id) },
+                { "UserId", trip.UserId is null ? BsonNull.Value : new BsonString(trip.UserId) },
+                { "BusId", trip.BusId is null ? BsonNull.Value : new BsonString(trip.BusId) },
+                { "DriverId", trip.DriverId is null ? BsonNull.Value : new BsonString(trip.DriverId) },
+                { "RouteId", trip.RouteId is null ? BsonNull.Value : new BsonString(trip.RouteId) },
+                { "DepartureTime", new BsonDateTime(trip.DepartureTime) },
+                { "StartedAt", trip.StartedAt.HasValue ? new BsonDateTime(trip.StartedAt.Value) : BsonNull.Value },
+                { "ArrivalTime", trip.ArrivalTime.HasValue ? new BsonDateTime(trip.ArrivalTime.Value) : BsonNull.Value },
+                { "Duration", new BsonInt32(trip.Duration) },
+                { "PlannedDuration", new BsonInt32(trip.PlannedDuration) },
+                { "LimitPassengers", new BsonInt32(trip.LimitPassengers) },
+                { "Status", new BsonString(trip.Status ?? string.Empty) },
+                { "Passengers", passengers }
+            };
         }
 
         private static List<TripAuditChangeDB> BuildChanges(
