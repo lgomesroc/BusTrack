@@ -1,4 +1,3 @@
-
 <main class="maintenance-container">
   <header class="page-header">
     <div>
@@ -92,7 +91,7 @@
           name="serviceDate"
           type="date"
           [(ngModel)]="form.serviceDate"
-          [disabled]="!isCreating || isReadOnly || form.status === 'Concluída' || form.status === 'Cancelada'"
+          [disabled]="!isCreating || isReadOnly"
           required>
 
         <small *ngIf="editing">
@@ -139,8 +138,7 @@
           maxlength="1000"
           rows="3"
           required
-          placeholder="Detalhes do serviço, peças e observações">
-        </textarea>
+          placeholder="Detalhes do serviço, peças e observações"></textarea>
       </div>
     </div>
 
@@ -185,18 +183,47 @@
       </button>
     </div>
 
+    <div
+      class="list-tools"
+      *ngIf="maintenances.length > 0">
+
+      <label for="maintenance-filter">
+        Filtrar manutenções
+      </label>
+
+      <input
+        id="maintenance-filter"
+        type="search"
+        [value]="filter"
+        (input)="setFilter($any($event.target).value)"
+        placeholder="Serviço, status ou ônibus">
+    </div>
+
     <div class="loading-state" *ngIf="isLoading">
       Carregando...
     </div>
 
     <div
       class="empty-state"
-      *ngIf="!isLoading && maintenances.length === 0">
-      <h3>Nenhuma manutenção registrada</h3>
-      <p>Use “Nova manutenção” para adicionar o primeiro serviço.</p>
+      *ngIf="!isLoading && getFiltered(maintenances, ['serviceType', 'status', 'busNumber']).length === 0">
+
+      <h3>
+        {{ maintenances.length === 0
+          ? 'Nenhuma manutenção registrada'
+          : 'Nenhuma manutenção encontrada' }}
+      </h3>
+
+      <p>
+        {{ maintenances.length === 0
+          ? 'Use “Nova manutenção” para adicionar o primeiro serviço.'
+          : 'Tente alterar o filtro informado.' }}
+      </p>
     </div>
 
-    <div class="table-wrapper" *ngIf="maintenances.length > 0">
+    <div
+      class="table-wrapper"
+      *ngIf="getFiltered(maintenances, ['serviceType', 'status', 'busNumber']).length > 0">
+
       <table>
         <thead>
           <tr>
@@ -210,7 +237,9 @@
         </thead>
 
         <tbody>
-          <tr *ngFor="let item of maintenances">
+          <tr
+            *ngFor="let item of getVisible(maintenances, ['serviceType', 'status', 'busNumber'])">
+
             <td data-label="Ônibus">
               {{ item.busNumber || item.busId }}
             </td>
@@ -262,6 +291,32 @@
           </tr>
         </tbody>
       </table>
+    </div>
+
+    <div
+      class="pagination"
+      *ngIf="getTotalPages(maintenances, ['serviceType', 'status', 'busNumber']) > 1">
+
+      <button
+        type="button"
+        class="secondary-button"
+        (click)="previous()"
+        [disabled]="currentPage === 1">
+        Anterior
+      </button>
+
+      <span>
+        Página {{ currentPage }} de
+        {{ getTotalPages(maintenances, ['serviceType', 'status', 'busNumber']) }}
+      </span>
+
+      <button
+        type="button"
+        class="secondary-button"
+        (click)="next(maintenances, ['serviceType', 'status', 'busNumber'])"
+        [disabled]="currentPage === getTotalPages(maintenances, ['serviceType', 'status', 'busNumber'])">
+        Próxima
+      </button>
     </div>
   </section>
 </main>
