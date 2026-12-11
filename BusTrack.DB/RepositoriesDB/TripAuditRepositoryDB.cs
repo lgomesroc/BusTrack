@@ -26,13 +26,16 @@ namespace BusTrack.BusTrack.DB.RepositoriesDB
             }
 
             await _collection.InsertOneAsync(audit);
+
             return audit;
         }
 
         public async Task<IEnumerable<TripAuditDB>> GetByTripIdAsync(string tripId)
         {
             if (!ObjectId.TryParse(tripId, out _))
+            {
                 return [];
+            }
 
             return await _collection
                 .Find(audit => audit.TripId == tripId)

@@ -140,7 +140,7 @@ export class TripsComponent
       departureTime: this.converterParaDatetimeLocal(
         trip.departureTime
       ),
-      plannedDuration: trip.plannedDuration ?? 60,
+      plannedDurationMinutes: trip.plannedDurationMinutes ?? 60,
       arrivalTime: this.converterParaDatetimeLocal(
         trip.arrivalTime ?? ''
       ),
@@ -161,19 +161,15 @@ export class TripsComponent
   }
 
   aoAlterarStatus(): void {
-    if (this.tripForm.status === 'Cancelada') {
-      this.tripForm.arrivalTime = '';
-      this.tripForm.duration = 0;
-      this.tripForm.limitPassengers = 0;
-      this.tripForm.passengers = [];
-
-    } else if (
+    if (
+      this.tripForm.status === 'Cancelada' ||
       this.tripForm.status === 'Agendada' ||
       this.tripForm.status === 'Em andamento'
     ) {
       this.tripForm.arrivalTime = '';
       this.tripForm.duration = 0;
       this.tripForm.limitPassengers = 0;
+      this.tripForm.passengers = [];
     }
   }
 
@@ -195,6 +191,10 @@ export class TripsComponent
         this.tripForm.departureTime
       ),
 
+      plannedDurationMinutes: Number(
+        this.tripForm.plannedDurationMinutes
+      ),
+
       startedAt: this.editingTrip?.startedAt ?? null,
 
       arrivalTime:
@@ -206,8 +206,6 @@ export class TripsComponent
         this.tripForm.status === 'Concluída'
           ? Number(this.tripForm.duration)
           : 0,
-
-      plannedDuration: Number(this.tripForm.plannedDuration),
 
       limitPassengers:
         this.tripForm.status === 'Concluída'
@@ -328,7 +326,7 @@ export class TripsComponent
       driverId: '',
       routeId: '',
       departureTime: '',
-      plannedDuration: 60,
+      plannedDurationMinutes: 60,
       arrivalTime: '',
       duration: 0,
       limitPassengers: 0,
@@ -338,24 +336,21 @@ export class TripsComponent
   }
 
   private validarFormulario(): boolean {
+    const plannedDurationMinutes = Number(
+      this.tripForm.plannedDurationMinutes
+    );
+
     if (
       !this.tripForm.busId ||
       !this.tripForm.driverId ||
       !this.tripForm.routeId ||
-      !this.tripForm.departureTime
+      !this.tripForm.departureTime ||
+      !Number.isInteger(plannedDurationMinutes) ||
+      plannedDurationMinutes < 1 ||
+      plannedDurationMinutes > 1440
     ) {
       this.errorMessage =
-        'Informe o ônibus, o motorista, a rota e a data e hora de saída.';
-
-      return false;
-    }
-
-    if (
-      !Number.isInteger(Number(this.tripForm.plannedDuration)) ||
-      Number(this.tripForm.plannedDuration) <= 0
-    ) {
-      this.errorMessage =
-        'Informe a duração prevista da viagem em minutos.';
+        'Informe ônibus, motorista, rota, saída e duração planejada entre 1 e 1440 minutos.';
 
       return false;
     }

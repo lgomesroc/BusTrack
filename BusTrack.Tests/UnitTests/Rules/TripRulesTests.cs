@@ -64,6 +64,26 @@ namespace BusTrack.Tests.UnitTests.Rules
                 Times.Never);
         }
 
+        [Theory]
+        [InlineData(0)]
+        [InlineData(-1)]
+        [InlineData(1441)]
+        public async Task CreateTrip_WhenPlannedDurationIsInvalid_Rejects(
+            int plannedDurationMinutes)
+        {
+            var trip = CreateTrip(DateTime.UtcNow.AddMinutes(10));
+            trip.PlannedDurationMinutes = plannedDurationMinutes;
+
+            var exception = await Assert.ThrowsAsync<ArgumentException>(
+                () => _service.CreateTripAsync(trip));
+
+            Assert.Contains("duração planejada", exception.Message);
+
+            _tripRepository.Verify(
+                repository => repository.AddTripAsync(It.IsAny<TripDB>()),
+                Times.Never);
+        }
+
         [Fact]
         public async Task CreateTrip_WhenDepartureIsFuture_StartsAsScheduled()
         {
@@ -79,23 +99,56 @@ namespace BusTrack.Tests.UnitTests.Rules
             Assert.Null(result.StartedAt);
             Assert.Null(result.ArrivalTime);
             Assert.Equal(0, result.Duration);
+            Assert.Equal(60, result.PlannedDurationMinutes);
             Assert.Equal(0, result.LimitPassengers);
         }
 
-        [Theory]
-        [InlineData(0)]
-        [InlineData(-1)]
-        [InlineData(1441)]
-        public async Task CreateTrip_WhenPlannedDurationIsInvalid_Rejects(
-            int plannedDurationMinutes)
+        [Fact]
+        public async Task CreateTrip_WhenBusHasOverlappingTrip_Rejects()
         {
-            var trip = CreateTrip(DateTime.UtcNow.AddMinutes(10));
-            trip.PlannedDuration = plannedDurationMinutes;
+            var departure = DateTime.UtcNow.AddHours(2);
+
+            var existing = CreateDbTrip(
+                "Agendada",
+                departure.AddMinutes(-30));
+
+            existing.PlannedDurationMinutes = 60;
+
+            _tripRepository
+                .Setup(repository => repository.GetAllTripsAsync())
+                .ReturnsAsync(new List<TripDB> { existing });
 
             var exception = await Assert.ThrowsAsync<ArgumentException>(
-                () => _service.CreateTripAsync(trip));
+                () => _service.CreateTripAsync(CreateTrip(departure)));
 
-            Assert.Contains("duração planejada", exception.Message);
+            Assert.Contains("ônibus selecionado", exception.Message);
+
+            _tripRepository.Verify(
+                repository => repository.AddTripAsync(It.IsAny<TripDB>()),
+                Times.Never);
+        }
+
+        [Fact]
+        public async Task CreateTrip_WhenDriverHasOverlappingTrip_Rejects()
+        {
+            var departure = DateTime.UtcNow.AddHours(2);
+
+            var existing = CreateDbTrip(
+                "Agendada",
+                departure.AddMinutes(-30));
+
+            existing.BusId = "other-bus";
+            existing.PlannedDurationMinutes = 60;
+
+            _tripRepository
+                .Setup(repository => repository.GetAllTripsAsync())
+                .ReturnsAsync(new List<TripDB> { existing });
+
+            var exception = await Assert.ThrowsAsync<ArgumentException>(
+                () => _service.CreateTripAsync(CreateTrip(departure)));
+
+            Assert.Contains("motorista selecionado", exception.Message);
+
             _tripRepository.Verify(
                 repository => repository.AddTripAsync(It.IsAny<TripDB>()),
                 Times.Never);
@@ -108,6 +161,7 @@ namespace BusTrack.Tests.UnitTests.Rules
             var trip = CreateTrip(departure);
 
             var timeZone = GetSaoPauloTimeZone();
+
             var localMaintenanceStart = TimeZoneInfo.ConvertTimeFromUtc(
                 departure.AddMinutes(-15),
                 timeZone);
@@ -118,6 +172,8 @@ namespace BusTrack.Tests.UnitTests.Rules
                 BusId = trip.BusId!,
                 ServiceType = "Revisão",
                 ServiceDate = localMaintenanceStart.Date,
+                ServiceStartTime = localMaintenanceStart,
+                PlannedDurationMinutes = 60,
                 Status = "Agendada",
                 IsDeleted = false
             };
@@ -129,7 +185,9 @@ namespace BusTrack.Tests.UnitTests.Rules
             var exception = await Assert.ThrowsAsync<ArgumentException>(
                 () => _service.CreateTripAsync(trip));
 
-            Assert.Contains("manutenção", exception.Message.ToLowerInvariant());
+            Assert.Contains(
+                "manutenção",
+                exception.Message.ToLowerInvariant());
 
             _tripRepository.Verify(
                 repository => repository.AddTripAsync(It.IsAny<TripDB>()),
@@ -143,6 +201,7 @@ namespace BusTrack.Tests.UnitTests.Rules
             var trip = CreateTrip(departure);
 
             var timeZone = GetSaoPauloTimeZone();
+
             var localMaintenanceStart = TimeZoneInfo.ConvertTimeFromUtc(
                 departure.AddMinutes(-15),
                 timeZone);
@@ -153,6 +212,8 @@ namespace BusTrack.Tests.UnitTests.Rules
                 BusId = trip.BusId!,
                 ServiceType = "Revisão",
                 ServiceDate = localMaintenanceStart.Date,
+                ServiceStartTime = localMaintenanceStart,
+                PlannedDurationMinutes = 60,
                 Status = "Agendada",
                 IsDeleted = true
             };
@@ -168,6 +229,10 @@ namespace BusTrack.Tests.UnitTests.Rules
             var result = await _service.CreateTripAsync(trip);
 
             Assert.Equal("Agendada", result.Status);
+
+            _tripRepository.Verify(
+                repository => repository.AddTripAsync(It.IsAny<TripDB>()),
+                Times.Once);
         }
 
         [Fact]
@@ -188,7 +253,11 @@ namespace BusTrack.Tests.UnitTests.Rules
 
             var result = await _service.UpdateTripAsync(
                 existing.Id,
-                new TripDTOAPI { Status = "Em andamento" });
+                new TripDTOAPI
+                {
+                    Status = "Em andamento",
+                    PlannedDurationMinutes = existing.PlannedDurationMinutes
+                });
 
             Assert.Equal("Em andamento", result!.Status);
             Assert.NotNull(result.StartedAt);
@@ -210,7 +279,11 @@ namespace BusTrack.Tests.UnitTests.Rules
             var exception = await Assert.ThrowsAsync<ArgumentException>(
                 () => _service.UpdateTripAsync(
                     existing.Id,
-                    new TripDTOAPI { Status = "Em andamento" }));
+                    new TripDTOAPI
+                    {
+                        Status = "Em andamento",
+                        PlannedDurationMinutes = existing.PlannedDurationMinutes
+                    }));
 
             Assert.Contains("só pode entrar em andamento", exception.Message);
 
@@ -244,7 +317,11 @@ namespace BusTrack.Tests.UnitTests.Rules
 
             var result = await _service.UpdateTripAsync(
                 existing.Id,
-                new TripDTOAPI { Status = "Cancelada" });
+                new TripDTOAPI
+                {
+                    Status = "Cancelada",
+                    PlannedDurationMinutes = existing.PlannedDurationMinutes
+                });
 
             Assert.Equal("Cancelada", result!.Status);
             Assert.Null(result.ArrivalTime);
@@ -257,6 +334,7 @@ namespace BusTrack.Tests.UnitTests.Rules
         public async Task InProgressTrip_CanBeCompleted()
         {
             var now = DateTime.UtcNow;
+
             var started = new DateTime(
                 now.Year,
                 now.Month,
@@ -268,6 +346,7 @@ namespace BusTrack.Tests.UnitTests.Rules
 
             var arrival = started.AddMinutes(59);
             var existing = CreateDbTrip("Em andamento", started);
+
             existing.StartedAt = started;
 
             _tripRepository
@@ -287,7 +366,8 @@ namespace BusTrack.Tests.UnitTests.Rules
                     Status = "Concluída",
                     ArrivalTime = arrival,
                     Duration = 59,
-                    LimitPassengers = 35
+                    LimitPassengers = 35,
+                    PlannedDurationMinutes = existing.PlannedDurationMinutes
                 });
 
             Assert.Equal("Concluída", result!.Status);
@@ -301,6 +381,7 @@ namespace BusTrack.Tests.UnitTests.Rules
         {
             var started = DateTime.UtcNow.AddMinutes(-30);
             var existing = CreateDbTrip("Em andamento", started);
+
             existing.StartedAt = started;
 
             _tripRepository
@@ -314,7 +395,8 @@ namespace BusTrack.Tests.UnitTests.Rules
                     {
                         Status = "Concluída",
                         Duration = 30,
-                        LimitPassengers = 20
+                        LimitPassengers = 20,
+                        PlannedDurationMinutes = existing.PlannedDurationMinutes
                     }));
 
             Assert.Contains("data e o horário reais de chegada", exception.Message);
@@ -325,6 +407,7 @@ namespace BusTrack.Tests.UnitTests.Rules
         {
             var started = DateTime.UtcNow.AddMinutes(-10);
             var existing = CreateDbTrip("Em andamento", started);
+
             existing.StartedAt = started;
 
             _tripRepository
@@ -339,7 +422,8 @@ namespace BusTrack.Tests.UnitTests.Rules
                         Status = "Concluída",
                         ArrivalTime = DateTime.UtcNow.AddMinutes(1),
                         Duration = 11,
-                        LimitPassengers = 20
+                        LimitPassengers = 20,
+                        PlannedDurationMinutes = existing.PlannedDurationMinutes
                     }));
 
             Assert.Contains("não pode estar no futuro", exception.Message);
@@ -350,6 +434,7 @@ namespace BusTrack.Tests.UnitTests.Rules
         {
             var started = DateTime.UtcNow.AddMinutes(-10);
             var existing = CreateDbTrip("Em andamento", started);
+
             existing.StartedAt = started;
 
             _tripRepository
@@ -364,7 +449,8 @@ namespace BusTrack.Tests.UnitTests.Rules
                         Status = "Concluída",
                         ArrivalTime = started.AddMinutes(-1),
                         Duration = 0,
-                        LimitPassengers = 20
+                        LimitPassengers = 20,
+                        PlannedDurationMinutes = existing.PlannedDurationMinutes
                     }));
 
             Assert.Contains("anterior ao início", exception.Message);
@@ -376,6 +462,7 @@ namespace BusTrack.Tests.UnitTests.Rules
             var started = DateTime.UtcNow.AddMinutes(-30);
             var arrival = started.AddMinutes(30);
             var existing = CreateDbTrip("Em andamento", started);
+
             existing.StartedAt = started;
 
             _tripRepository
@@ -390,7 +477,8 @@ namespace BusTrack.Tests.UnitTests.Rules
                         Status = "Concluída",
                         ArrivalTime = arrival,
                         Duration = 30,
-                        LimitPassengers = 0
+                        LimitPassengers = 0,
+                        PlannedDurationMinutes = existing.PlannedDurationMinutes
                     }));
 
             Assert.Contains("quantidade de passageiros", exception.Message);
@@ -402,6 +490,7 @@ namespace BusTrack.Tests.UnitTests.Rules
             var started = DateTime.UtcNow.AddMinutes(-30);
             var arrival = started.AddMinutes(30);
             var existing = CreateDbTrip("Em andamento", started);
+
             existing.StartedAt = started;
 
             _tripRepository
@@ -416,7 +505,8 @@ namespace BusTrack.Tests.UnitTests.Rules
                         Status = "Concluída",
                         ArrivalTime = arrival,
                         Duration = 29,
-                        LimitPassengers = 20
+                        LimitPassengers = 20,
+                        PlannedDurationMinutes = existing.PlannedDurationMinutes
                     }));
 
             Assert.Contains("duração informada deve corresponder", exception.Message);
@@ -446,7 +536,8 @@ namespace BusTrack.Tests.UnitTests.Rules
                     Status = "Concluída",
                     ArrivalTime = arrival,
                     Duration = 30,
-                    LimitPassengers = 25
+                    LimitPassengers = 25,
+                    PlannedDurationMinutes = existing.PlannedDurationMinutes
                 });
 
             Assert.Equal("Concluída", result!.Status);
@@ -469,7 +560,11 @@ namespace BusTrack.Tests.UnitTests.Rules
             var exception = await Assert.ThrowsAsync<ArgumentException>(
                 () => _service.UpdateTripAsync(
                     existing.Id,
-                    new TripDTOAPI { Status = "Agendada" }));
+                    new TripDTOAPI
+                    {
+                        Status = "Agendada",
+                        PlannedDurationMinutes = existing.PlannedDurationMinutes
+                    }));
 
             Assert.Contains(
                 "Transição de 'Agendada' para 'Agendada' não permitida",
@@ -481,6 +576,7 @@ namespace BusTrack.Tests.UnitTests.Rules
         {
             var started = DateTime.UtcNow.AddMinutes(-5);
             var existing = CreateDbTrip("Em andamento", started);
+
             existing.StartedAt = started;
 
             _tripRepository
@@ -490,7 +586,11 @@ namespace BusTrack.Tests.UnitTests.Rules
             var exception = await Assert.ThrowsAsync<ArgumentException>(
                 () => _service.UpdateTripAsync(
                     existing.Id,
-                    new TripDTOAPI { Status = "Agendada" }));
+                    new TripDTOAPI
+                    {
+                        Status = "Agendada",
+                        PlannedDurationMinutes = existing.PlannedDurationMinutes
+                    }));
 
             Assert.Contains(
                 "Transição de 'Em andamento' para 'Agendada' não permitida",
@@ -516,7 +616,11 @@ namespace BusTrack.Tests.UnitTests.Rules
             await Assert.ThrowsAsync<ArgumentException>(
                 () => _service.UpdateTripAsync(
                     existing.Id,
-                    new TripDTOAPI { Status = "Cancelada" }));
+                    new TripDTOAPI
+                    {
+                        Status = "Cancelada",
+                        PlannedDurationMinutes = existing.PlannedDurationMinutes
+                    }));
 
             _tripRepository.Verify(
                 repository => repository.UpdateTripAsync(
@@ -539,7 +643,11 @@ namespace BusTrack.Tests.UnitTests.Rules
             await Assert.ThrowsAsync<ArgumentException>(
                 () => _service.UpdateTripAsync(
                     existing.Id,
-                    new TripDTOAPI { Status = "Agendada" }));
+                    new TripDTOAPI
+                    {
+                        Status = "Agendada",
+                        PlannedDurationMinutes = existing.PlannedDurationMinutes
+                    }));
 
             _tripRepository.Verify(
                 repository => repository.UpdateTripAsync(
@@ -554,7 +662,7 @@ namespace BusTrack.Tests.UnitTests.Rules
             DriverId = "driver",
             RouteId = "route",
             DepartureTime = departure,
-            PlannedDuration = 60,
+            PlannedDurationMinutes = 60,
             Status = "Agendada"
         };
 
@@ -567,7 +675,7 @@ namespace BusTrack.Tests.UnitTests.Rules
             DriverId = "driver",
             RouteId = "route",
             DepartureTime = departure,
-            PlannedDuration = 60,
+            PlannedDurationMinutes = 60,
             Status = status,
             Duration = 0,
             LimitPassengers = 0,
