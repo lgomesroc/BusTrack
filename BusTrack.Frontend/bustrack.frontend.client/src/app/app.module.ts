@@ -16,6 +16,8 @@ import { ConfirmationComponent } from './login/confirmation/confirmation.compone
 import { ConcludedComponent } from './login/concluded/concluded.component';
 
 import { DashboardComponent } from './main/dashboard/dashboard.component';
+import { AdminDashboardComponent } from './main/admin-dashboard/admin-dashboard.component';
+import { UserDashboardComponent } from './main/user-dashboard/user-dashboard.component';
 import { SidebarComponent } from './main/sidebar/sidebar.component';
 import { TripsComponent } from './main/trips/trips.component';
 import { TripDetailsComponent } from './main/trip-details/trip-details.component';
@@ -24,6 +26,7 @@ import { RoutesComponent } from './main/routes/routes.component';
 import { DriversComponent } from './main/drivers/drivers.component';
 import { PassengersComponent } from './main/passengers/passengers.component';
 import { MaintenanceComponent } from './main/maintenance/maintenance.component';
+import { OperationalReportsComponent } from './main/operational-reports/operational-reports.component';
 
 import { provideAnimationsAsync } from '@angular/platform-browser/animations/async';
 import { JwtAuthInterceptor } from './services/jwt-auth.interceptor';
@@ -39,6 +42,8 @@ import { JwtAuthInterceptor } from './services/jwt-auth.interceptor';
     ConfirmationComponent,
     ConcludedComponent,
     DashboardComponent,
+    AdminDashboardComponent,
+    UserDashboardComponent,
     SidebarComponent,
     TripsComponent,
     TripDetailsComponent,
@@ -46,7 +51,8 @@ import { JwtAuthInterceptor } from './services/jwt-auth.interceptor';
     RoutesComponent,
     DriversComponent,
     PassengersComponent,
-    MaintenanceComponent
+    MaintenanceComponent,
+    OperationalReportsComponent
   ],
   imports: [
     BrowserModule,
