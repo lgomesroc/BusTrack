@@ -5,7 +5,11 @@ using BusTrack.BusTrack.DB.Classes;
 using BusTrack.BusTrack.DB.InterfacesDB.IRepositoriesDB;
 using Microsoft.AspNetCore.Http;
 using MongoDB.Bson;
+using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Security.Claims;
+using System.Threading.Tasks;
 
 namespace BusTrack.BusTrack.API.ServicesAPI
 {
@@ -107,35 +111,33 @@ namespace BusTrack.BusTrack.API.ServicesAPI
 
         public async Task<TripDTOAPI> CreateTripAsync(TripDTOAPI trip)
         {
-            if (trip.DepartureTime <= DateTime.UtcNow)
+            ArgumentNullException.ThrowIfNull(trip);
+
+            var departure = ToUtc(trip.DepartureTime);
+
+            if (departure <= DateTime.UtcNow)
+            {
                 throw new ArgumentException(
                     "A saída deve ser agendada para um horário futuro.");
+            }
 
-            var plannedDuration = trip.PlannedDuration;
+            ValidatePlannedDuration(trip.PlannedDurationMinutes);
 
-            ValidatePlannedDuration(plannedDuration);
-
-            trip.PlannedDuration = plannedDuration;
-
-            await EnsureNoMaintenanceConflictAsync(
-                trip.BusId,
-                trip.DepartureTime,
-                plannedDuration);
-
-            await ValidateResourceAvailabilityAsync(
+            await EnsureResourceAvailabilityAsync(
                 trip.BusId,
                 trip.DriverId,
-                trip.DepartureTime,
-                plannedDuration,
+                departure,
+                trip.PlannedDurationMinutes,
                 null);
 
             var tripDB = _mapper.Map<TripDB>(trip);
 
+            tripDB.DepartureTime = departure;
+            tripDB.PlannedDurationMinutes = trip.PlannedDurationMinutes;
             tripDB.Status = Scheduled;
             tripDB.StartedAt = null;
             tripDB.ArrivalTime = null;
             tripDB.Duration = 0;
-            tripDB.PlannedDuration = plannedDuration;
             tripDB.LimitPassengers = 0;
             tripDB.Passengers = new List<string>();
 
@@ -160,24 +162,31 @@ namespace BusTrack.BusTrack.API.ServicesAPI
             if (string.IsNullOrWhiteSpace(id))
                 return null;
 
+            ArgumentNullException.ThrowIfNull(trip);
+
             var existingTrip = await _tripRepository.GetTripByIdAsync(id);
 
             if (existingTrip == null)
                 return null;
 
-            var before = CreateTripSnapshot(existingTrip);
+            var before = CreateAuditSnapshot(existingTrip);
+
             SynchronizePlannedDuration(existingTrip);
 
             var currentStatus = NormalizeStatus(existingTrip.Status);
             var requestedStatus = NormalizeStatus(trip.Status);
 
             if (currentStatus == Completed || currentStatus == Cancelled)
+            {
                 throw new ArgumentException(
                     "Viagens concluídas ou canceladas não podem ser alteradas.");
+            }
 
             if (!IsAllowedTransition(currentStatus, requestedStatus))
+            {
                 throw new ArgumentException(
                     $"Transição de '{currentStatus}' para '{requestedStatus}' não permitida.");
+            }
 
             if (requestedStatus == Scheduled || requestedStatus == InProgress)
             {
@@ -185,23 +194,16 @@ namespace BusTrack.BusTrack.API.ServicesAPI
                 var driverId = trip.DriverId ?? existingTrip.DriverId;
 
                 var departure = trip.DepartureTime == default
-                    ? existingTrip.DepartureTime
-                    : trip.DepartureTime;
+                    ? ToUtc(existingTrip.DepartureTime)
+                    : ToUtc(trip.DepartureTime);
 
-                var requestedDuration = trip.PlannedDuration;
-
-                var plannedDuration = requestedDuration > 0
-                    ? requestedDuration
-                    : GetPlannedDuration(existingTrip);
+                var plannedDuration = trip.PlannedDurationMinutes > 0
+                    ? trip.PlannedDurationMinutes
+                    : existingTrip.PlannedDurationMinutes;
 
                 ValidatePlannedDuration(plannedDuration);
 
-                await EnsureNoMaintenanceConflictAsync(
-                    busId,
-                    departure,
-                    plannedDuration);
-
-                await ValidateResourceAvailabilityAsync(
+                await EnsureResourceAvailabilityAsync(
                     busId,
                     driverId,
                     departure,
@@ -211,14 +213,16 @@ namespace BusTrack.BusTrack.API.ServicesAPI
                 existingTrip.BusId = busId;
                 existingTrip.DriverId = driverId;
                 existingTrip.DepartureTime = departure;
-                existingTrip.PlannedDuration = plannedDuration;
+                existingTrip.PlannedDurationMinutes = plannedDuration;
             }
 
             if (requestedStatus == InProgress)
             {
-                if (DateTime.UtcNow < existingTrip.DepartureTime)
+                if (DateTime.UtcNow < ToUtc(existingTrip.DepartureTime))
+                {
                     throw new ArgumentException(
                         "A viagem só pode entrar em andamento no horário previsto de saída ou depois dele.");
+                }
 
                 var now = DateTime.UtcNow;
 
@@ -250,47 +254,66 @@ namespace BusTrack.BusTrack.API.ServicesAPI
 
                 if (currentStatus == Scheduled)
                 {
-                    if (DateTime.UtcNow < existingTrip.DepartureTime)
+                    if (DateTime.UtcNow < ToUtc(existingTrip.DepartureTime))
+                    {
                         throw new ArgumentException(
                             "A viagem não pode ser concluída antes do horário previsto de saída.");
+                    }
 
                     startedAt = existingTrip.DepartureTime;
                 }
 
                 if (startedAt == null)
+                {
                     throw new ArgumentException(
                         "Registre o início da viagem antes de concluí-la.");
+                }
 
                 if (trip.ArrivalTime == null || trip.ArrivalTime == default)
+                {
                     throw new ArgumentException(
                         "Informe a data e o horário reais de chegada para concluir a viagem.");
+                }
 
-                if (trip.ArrivalTime.Value > DateTime.UtcNow)
+                var arrivalTime = ToUtc(trip.ArrivalTime.Value);
+                var actualStart = ToUtc(startedAt.Value);
+
+                if (arrivalTime > DateTime.UtcNow)
+                {
                     throw new ArgumentException(
                         "A chegada real não pode estar no futuro.");
+                }
 
-                if (trip.ArrivalTime.Value < startedAt.Value)
+                if (arrivalTime < actualStart)
+                {
                     throw new ArgumentException(
                         "A chegada não pode ser anterior ao início da viagem.");
+                }
 
                 if (trip.LimitPassengers <= 0)
+                {
                     throw new ArgumentException(
                         "Informe a quantidade de passageiros transportados para concluir a viagem.");
+                }
 
                 var calculatedDuration = (int)Math.Floor(
-                    (trip.ArrivalTime.Value - startedAt.Value).TotalMinutes);
+                    (arrivalTime - actualStart).TotalMinutes);
 
                 if (calculatedDuration <= 0)
+                {
                     throw new ArgumentException(
                         "A duração da viagem concluída deve ser maior que zero minuto.");
+                }
 
                 if (trip.Duration != calculatedDuration)
+                {
                     throw new ArgumentException(
                         $"A duração informada deve corresponder ao tempo real da viagem: {calculatedDuration} minuto(s).");
+                }
 
                 existingTrip.Status = Completed;
-                existingTrip.StartedAt = startedAt;
-                existingTrip.ArrivalTime = trip.ArrivalTime.Value;
+                existingTrip.StartedAt = actualStart;
+                existingTrip.ArrivalTime = arrivalTime;
                 existingTrip.Duration = calculatedDuration;
                 existingTrip.LimitPassengers = trip.LimitPassengers;
                 existingTrip.Passengers = trip.Passengers ?? new List<string>();
@@ -331,7 +354,8 @@ namespace BusTrack.BusTrack.API.ServicesAPI
 
             if (deleted && existing != null)
             {
-                var snapshot = CreateTripSnapshot(existing);
+                var snapshot = CreateAuditSnapshot(existing);
+
                 await RecordAuditAsync(
                     existing,
                     "Deleted",
@@ -358,13 +382,11 @@ namespace BusTrack.BusTrack.API.ServicesAPI
             BsonDocument? before,
             TripDB after)
         {
-            // A aplicação registra o repositório no container de DI.
-            // A verificação mantém compatibilidade com testes que instanciam
-            // o serviço diretamente sem dependências de infraestrutura.
             if (_auditRepository == null)
                 return;
 
-            var afterDocument = CreateTripSnapshot(after);
+            var afterDocument = CreateAuditSnapshot(after);
+
             var audit = new TripAuditDB
             {
                 TripId = trip.Id!,
@@ -379,34 +401,32 @@ namespace BusTrack.BusTrack.API.ServicesAPI
             await _auditRepository.CreateAsync(audit);
         }
 
-        private static BsonDocument CreateTripSnapshot(TripDB trip)
+        private static BsonDocument CreateAuditSnapshot(TripDB trip)
         {
-            // Os IDs são preservados como texto no snapshot. O modelo TripDB
-            // os converte para ObjectId na persistência, mas dados legados e
-            // fixtures podem conter identificadores fora do formato hexadecimal.
+            var passengers = new BsonArray();
+
+            if (trip.Passengers != null)
+            {
+                foreach (var passengerId in trip.Passengers)
+                    passengers.Add(passengerId);
+            }
+
             return new BsonDocument
             {
-                ["Id"] = ToSnapshotValue(trip.Id),
-                ["UserId"] = ToSnapshotValue(trip.UserId),
-                ["BusId"] = ToSnapshotValue(trip.BusId),
-                ["DriverId"] = ToSnapshotValue(trip.DriverId),
-                ["RouteId"] = ToSnapshotValue(trip.RouteId),
-                ["DepartureTime"] = ToSnapshotValue(trip.DepartureTime),
-                ["StartedAt"] = ToSnapshotValue(trip.StartedAt),
-                ["ArrivalTime"] = ToSnapshotValue(trip.ArrivalTime),
-                ["Duration"] = ToSnapshotValue(trip.Duration),
-                ["PlannedDuration"] = ToSnapshotValue(trip.PlannedDuration),
-                ["LimitPassengers"] = ToSnapshotValue(trip.LimitPassengers),
-                ["Status"] = ToSnapshotValue(trip.Status),
-                ["Passengers"] = new BsonArray(
-                    (trip.Passengers ?? new List<string>())
-                        .Select(passenger => (BsonValue)new BsonString(passenger)))
+                { "_id", trip.Id is null ? BsonNull.Value : new BsonString(trip.Id) },
+                { "UserId", trip.UserId is null ? BsonNull.Value : new BsonString(trip.UserId) },
+                { "BusId", trip.BusId is null ? BsonNull.Value : new BsonString(trip.BusId) },
+                { "DriverId", trip.DriverId is null ? BsonNull.Value : new BsonString(trip.DriverId) },
+                { "RouteId", trip.RouteId is null ? BsonNull.Value : new BsonString(trip.RouteId) },
+                { "DepartureTime", new BsonDateTime(trip.DepartureTime) },
+                { "StartedAt", trip.StartedAt.HasValue ? new BsonDateTime(trip.StartedAt.Value) : BsonNull.Value },
+                { "ArrivalTime", trip.ArrivalTime.HasValue ? new BsonDateTime(trip.ArrivalTime.Value) : BsonNull.Value },
+                { "Duration", new BsonInt32(trip.Duration) },
+                { "PlannedDurationMinutes", new BsonInt32(trip.PlannedDurationMinutes) },
+                { "LimitPassengers", new BsonInt32(trip.LimitPassengers) },
+                { "Status", new BsonString(trip.Status ?? string.Empty) },
+                { "Passengers", passengers }
             };
-        }
-
-        private static BsonValue ToSnapshotValue(object? value)
-        {
-            return value == null ? BsonNull.Value : BsonValue.Create(value);
         }
 
         private static List<TripAuditChangeDB> BuildChanges(
@@ -438,6 +458,7 @@ namespace BusTrack.BusTrack.API.ServicesAPI
             {
                 var hasOld = before.TryGetValue(name, out var oldValue);
                 var hasNew = after.TryGetValue(name, out var newValue);
+
                 var oldText = hasOld ? oldValue.ToJson() : null;
                 var newText = hasNew ? newValue.ToJson() : null;
 
@@ -458,6 +479,7 @@ namespace BusTrack.BusTrack.API.ServicesAPI
         private string GetCurrentActor()
         {
             var user = _httpContextAccessor?.HttpContext?.User;
+
             var actor =
                 user?.FindFirst(ClaimTypes.NameIdentifier)?.Value ??
                 user?.FindFirst("sub")?.Value ??
@@ -467,100 +489,62 @@ namespace BusTrack.BusTrack.API.ServicesAPI
             return string.IsNullOrWhiteSpace(actor) ? "system" : actor;
         }
 
-        private async Task EnsureNoMaintenanceConflictAsync(
-            string? busId,
-            DateTime departure,
-            int durationMinutes)
-        {
-            if (string.IsNullOrWhiteSpace(busId))
-                throw new ArgumentException("Informe o ônibus da viagem.");
-
-            if (_maintenanceRepository == null)
-                return;
-
-            var tripDate = NormalizeUtc(departure).Date;
-            var maintenanceItems = await _maintenanceRepository.GetAllAsync();
-
-            foreach (var maintenance in maintenanceItems)
-            {
-                if (maintenance.IsDeleted)
-                    continue;
-
-                if (!string.Equals(
-                    maintenance.BusId,
-                    busId,
-                    StringComparison.OrdinalIgnoreCase))
-                    continue;
-
-                if (!string.Equals(
-                        maintenance.Status,
-                        "Agendada",
-                        StringComparison.OrdinalIgnoreCase)
-                    && !string.Equals(
-                        maintenance.Status,
-                        "Em andamento",
-                        StringComparison.OrdinalIgnoreCase))
-                    continue;
-
-                var maintenanceDate = NormalizeUtc(maintenance.ServiceDate).Date;
-
-                if (tripDate == maintenanceDate)
-                {
-                    throw new ArgumentException(
-                        $"O ônibus possui manutenção ativa na data solicitada ({maintenance.ServiceType}).");
-                }
-            }
-        }
-
-        private async Task ValidateResourceAvailabilityAsync(
+        private async Task EnsureResourceAvailabilityAsync(
             string? busId,
             string? driverId,
             DateTime departureTime,
-            int plannedDuration,
+            int plannedDurationMinutes,
             string? ignoredTripId)
         {
-            if (string.IsNullOrWhiteSpace(busId)
-                || string.IsNullOrWhiteSpace(driverId))
+            if (string.IsNullOrWhiteSpace(busId) ||
+                string.IsNullOrWhiteSpace(driverId))
             {
                 throw new ArgumentException(
                     "Informe o ônibus e o motorista da viagem.");
             }
 
-            ValidatePlannedDuration(plannedDuration);
+            ValidatePlannedDuration(plannedDurationMinutes);
 
-            var departureStart = NormalizeUtc(departureTime);
-            var departureEnd = departureStart.AddMinutes(plannedDuration);
+            var tripStart = ToUtc(departureTime);
+            var tripEnd = tripStart.AddMinutes(plannedDurationMinutes);
 
             var trips = await _tripRepository.GetAllTripsAsync();
 
             foreach (var existing in trips)
             {
-                if (!string.IsNullOrWhiteSpace(ignoredTripId)
-                    && string.Equals(
+                if (!string.IsNullOrWhiteSpace(ignoredTripId) &&
+                    string.Equals(
                         existing.Id,
                         ignoredTripId,
                         StringComparison.OrdinalIgnoreCase))
+                {
                     continue;
+                }
 
                 var existingStatus = NormalizeStatus(existing.Status);
 
-                if (existingStatus is Completed or Cancelled)
+                if (existingStatus == Completed ||
+                    existingStatus == Cancelled)
+                {
                     continue;
+                }
 
                 var existingDuration = GetPlannedDuration(existing);
 
                 if (existingDuration <= 0)
                     continue;
 
-                var existingStart = NormalizeUtc(existing.DepartureTime);
+                var existingStart = ToUtc(existing.DepartureTime);
                 var existingEnd = existingStart.AddMinutes(existingDuration);
 
                 if (!IntervalsOverlap(
-                    departureStart,
-                    departureEnd,
+                    tripStart,
+                    tripEnd,
                     existingStart,
                     existingEnd))
+                {
                     continue;
+                }
 
                 if (string.Equals(
                     existing.BusId,
@@ -580,40 +564,93 @@ namespace BusTrack.BusTrack.API.ServicesAPI
                         "O motorista selecionado já está alocado em outra viagem no mesmo período.");
                 }
             }
+
+            await EnsureNoMaintenanceConflictAsync(
+                busId,
+                tripStart,
+                tripEnd);
+        }
+
+        private async Task EnsureNoMaintenanceConflictAsync(
+            string busId,
+            DateTime tripStart,
+            DateTime tripEnd)
+        {
+            if (_maintenanceRepository == null)
+                return;
+
+            var maintenanceItems = await _maintenanceRepository.GetAllAsync();
+
+            var conflict = maintenanceItems.FirstOrDefault(item =>
+            {
+                if (item.IsDeleted)
+                    return false;
+
+                if (!string.Equals(
+                    item.BusId,
+                    busId,
+                    StringComparison.OrdinalIgnoreCase))
+                {
+                    return false;
+                }
+
+                if (!string.Equals(
+                        item.Status,
+                        Scheduled,
+                        StringComparison.OrdinalIgnoreCase) &&
+                    !string.Equals(
+                        item.Status,
+                        InProgress,
+                        StringComparison.OrdinalIgnoreCase))
+                {
+                    return false;
+                }
+
+                if (item.PlannedDurationMinutes <= 0)
+                    return false;
+
+                var maintenanceStart = GetMaintenanceStartUtc(
+                    item.ServiceDate,
+                    item.ServiceStartTime);
+
+                var maintenanceEnd = maintenanceStart.AddMinutes(
+                    item.PlannedDurationMinutes);
+
+                return IntervalsOverlap(
+                    tripStart,
+                    tripEnd,
+                    maintenanceStart,
+                    maintenanceEnd);
+            });
+
+            if (conflict != null)
+            {
+                throw new ArgumentException(
+                    $"O ônibus possui manutenção ativa no intervalo solicitado ({conflict.ServiceType}).");
+            }
         }
 
         private static int GetPlannedDuration(TripDB trip)
         {
-            return trip.PlannedDuration;
+            return trip.PlannedDurationMinutes > 0
+                ? trip.PlannedDurationMinutes
+                : 60;
         }
 
         private static void SynchronizePlannedDuration(TripDB trip)
         {
-            var duration = GetPlannedDuration(trip);
-
-            if (duration <= 0)
-                return;
-
-            trip.PlannedDuration = duration;
+            if (trip.PlannedDurationMinutes <= 0)
+                trip.PlannedDurationMinutes = 60;
         }
 
-        private static void ValidatePlannedDuration(int plannedDuration)
+        private static void ValidatePlannedDuration(int plannedDurationMinutes)
         {
-            if (plannedDuration <= 0 || plannedDuration > 1440)
+            if (plannedDurationMinutes <= 0 ||
+                plannedDurationMinutes > 1440)
             {
                 throw new ArgumentException(
                     "A duração planejada da viagem deve estar entre 1 e 1440 minutos.");
             }
-        }
-
-        private static DateTime NormalizeUtc(DateTime value)
-        {
-            return value.Kind switch
-            {
-                DateTimeKind.Utc => value,
-                DateTimeKind.Local => value.ToUniversalTime(),
-                _ => DateTime.SpecifyKind(value, DateTimeKind.Utc)
-            };
         }
 
         private static DateTime GetMaintenanceStartUtc(
@@ -640,13 +677,24 @@ namespace BusTrack.BusTrack.API.ServicesAPI
             return TimeZoneInfo.ConvertTimeToUtc(localDate, timeZone);
         }
 
+        private static DateTime ToUtc(DateTime value)
+        {
+            return value.Kind switch
+            {
+                DateTimeKind.Utc => value,
+                DateTimeKind.Local => value.ToUniversalTime(),
+                _ => DateTime.SpecifyKind(value, DateTimeKind.Utc)
+            };
+        }
+
         private static bool IntervalsOverlap(
             DateTime firstStart,
             DateTime firstEnd,
             DateTime secondStart,
             DateTime secondEnd)
         {
-            return firstStart < secondEnd && secondStart < firstEnd;
+            return firstStart < secondEnd &&
+                   secondStart < firstEnd;
         }
 
         private static string NormalizeStatus(string? status)
@@ -660,7 +708,8 @@ namespace BusTrack.BusTrack.API.ServicesAPI
                 "em andamento" => InProgress,
                 "concluída" or "concluida" => Completed,
                 "cancelada" => Cancelled,
-                _ => throw new ArgumentException("Status de viagem inválido.")
+                _ => throw new ArgumentException(
+                    "Status de viagem inválido.")
             };
         }
 
@@ -686,7 +735,7 @@ namespace BusTrack.BusTrack.API.ServicesAPI
                 Id = trip.Id,
                 UserId = trip.UserId,
                 DepartureTime = trip.DepartureTime,
-                PlannedDuration = plannedDuration,
+                PlannedDurationMinutes = plannedDuration,
                 StartedAt = trip.StartedAt,
                 ArrivalTime = trip.ArrivalTime,
                 Duration = trip.Duration,
@@ -746,12 +795,14 @@ namespace BusTrack.BusTrack.API.ServicesAPI
                 }
             }
 
-            var tripPassengers = await _tripPassengerRepository.GetByTripIdAsync(
-                trip.Id ?? string.Empty);
+            var tripPassengers =
+                await _tripPassengerRepository.GetByTripIdAsync(
+                    trip.Id ?? string.Empty);
 
             var passengerIds = tripPassengers
                 .Select(item => item.PassengerId)
-                .Where(passengerId => !string.IsNullOrWhiteSpace(passengerId))
+                .Where(passengerId =>
+                    !string.IsNullOrWhiteSpace(passengerId))
                 .Select(passengerId => passengerId!)
                 .Distinct()
                 .ToList();
@@ -759,15 +810,18 @@ namespace BusTrack.BusTrack.API.ServicesAPI
             if (passengerIds.Count == 0 && trip.Passengers != null)
             {
                 passengerIds = trip.Passengers
-                    .Where(passengerId => !string.IsNullOrWhiteSpace(passengerId))
+                    .Where(passengerId =>
+                        !string.IsNullOrWhiteSpace(passengerId))
+                    .Select(passengerId => passengerId!)
                     .Distinct()
                     .ToList();
             }
 
             foreach (var passengerId in passengerIds)
             {
-                var passenger = await _passengerRepository.GetPassengerByIdAsync(
-                    passengerId);
+                var passenger =
+                    await _passengerRepository.GetPassengerByIdAsync(
+                        passengerId);
 
                 if (passenger == null)
                     continue;
