@@ -1,4 +1,5 @@
 ﻿using BusTrack.BusTrack.API.DTOAPI;
+using BusTrack.BusTrack.DB.Classes;
 
 namespace BusTrack.BusTrack.API.InterfacesAPI.IServicesAPI
 {
@@ -25,5 +26,7 @@ namespace BusTrack.BusTrack.API.InterfacesAPI.IServicesAPI
 
         Task<bool> DeleteTripAsync(
             string? id);
+
+        Task<IEnumerable<TripAuditDB>> GetAuditAsync(string? id);
     }
 }
